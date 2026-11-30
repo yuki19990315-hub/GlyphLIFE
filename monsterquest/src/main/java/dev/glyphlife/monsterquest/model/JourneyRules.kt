@@ -42,7 +42,13 @@ data class JourneyState(
     val roadVitality:Int=0,
     val roadSpeed:Int=0,
     val roadWisdom:Int=0,
-    val roadLuck:Int=0
+    val roadLuck:Int=0,
+    /** Field gate (v6.0): a pending gate halts walking until resolved. */
+    val gatePending:Boolean=false,
+    val gatePosition:Int=-1,
+    /** Highest gate tile already cleared or bypassed; never retriggers. */
+    val gateResolvedPosition:Int=-1,
+    val gatesCleared:Int=0
 )
 
 object JourneyRules {

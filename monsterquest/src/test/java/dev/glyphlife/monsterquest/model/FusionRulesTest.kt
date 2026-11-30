@@ -96,4 +96,35 @@ class FusionRulesTest {
         assertNotEquals(first.designSeed,FusionRules.preview(b,a).designSeed)
     }
 
+    @Test fun bodyPlanRecipeProducesNamedUniqueSpecies() {
+        val dragon=WildMonster("id-d","ドラゴ","火",60,10,bodyType="DRAGON")
+        val bird=WildMonster("id-v","トリ","草",40,8,bodyType="AVIAN")
+        assertNotNull(FusionRules.recipeFor(dragon,bird))
+        assertEquals(FusionRules.recipeFor(dragon,bird),
+            FusionRules.recipeFor(bird,dragon))
+        val preview=FusionRules.preview(dragon,bird)
+        assertEquals("幻種・天嵐竜",preview.species)
+        assertTrue(preview.maxHp>60+12)
+        assertTrue(preview.attack>10+3)
+        assertNull(FusionRules.recipeFor(dragon,dragon.copy(id="id-d2")))
+    }
+
+    @Test fun fusionInheritsLevelSkillAndBestTalentSlot() {
+        val parentA=WildMonster("id-pa","ゴレム","草",60,10,
+            bodyType="GOLEM",level=15,extraSkillId="venom",
+            statSlots=listOf(StatSlot("attack",4,1)))
+        val parentB=WildMonster("id-pb","モコ","草",50,9,
+            bodyType="BEAST",level=6,extraSkillId="tide",
+            statSlots=listOf(StatSlot("hp",12,3)))
+        val result=FusionRules.fuse(
+            QuestState(captures=listOf(parentA,parentB)),parentA.id,parentB.id)
+        val child=result.captures.single()
+        assertEquals(15,child.level)
+        // Child innate for GOLEM/BEAST grass fusion is not venom, so the
+        // first parent's extra skill is inherited instead of rerolled.
+        assertEquals("venom",child.extraSkillId)
+        // The rarest parent slot (rarity 3) survives as the first slot.
+        assertEquals(StatSlot("hp",12,3),child.statSlots.first())
+    }
+
 }
