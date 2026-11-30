@@ -110,6 +110,15 @@ class QuestStorage(context: Context) {
                     ?: JourneyState(),
                 summonStones = obj.optInt("summonStones", 0).coerceIn(0, 999),
                 captureOrbs = obj.optInt("captureOrbs", 3).coerceIn(0, 99),
+                bagItems = obj.optJSONArray("bagItems")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }
+                        .filter { it in DungeonRules.ITEM_KINDS }.take(40)
+                } ?: listOf("POTION", "POTION"),
+                storageItems = obj.optJSONArray("storageItems")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }
+                        .filter { it in DungeonRules.ITEM_KINDS }.take(60)
+                } ?: emptyList(),
+                maxDepth = obj.optInt("maxDepth", 0).coerceIn(0, 999),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
@@ -168,6 +177,13 @@ class QuestStorage(context: Context) {
             .put("journey",writeJourney(s.journey))
             .put("summonStones", s.summonStones)
             .put("captureOrbs", s.captureOrbs)
+            .put("bagItems", JSONArray().apply {
+                s.bagItems.forEach { put(it) }
+            })
+            .put("storageItems", JSONArray().apply {
+                s.storageItems.forEach { put(it) }
+            })
+            .put("maxDepth", s.maxDepth)
             .put("huntTargetId",s.huntTargetId)
             .put("catalog", JSONArray().apply {
                 s.catalog.takeLast(150).forEach { put(wildToJson(it)) }

@@ -30,8 +30,8 @@ private val Gold=Color(0xFFF5F5F5)
 private val Blue=Color(0xFFB8B8B8)
 
 enum class QuestTab(val label:String,val symbol:String) {
-    HOME("ホーム","⌂"), EXPLORE("探検","⚔"),
-    ACTION("実戦","▶"),
+    HOME("ホーム","⌂"), DUNGEON("ダンジョン","◆"),
+    EXPLORE("探検","⚔"),
     SUMMON("召喚","✦"), CHALLENGE("挑戦","♜")
 }
 
