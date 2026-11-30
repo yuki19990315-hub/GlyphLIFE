@@ -51,19 +51,101 @@ object HandArt {
     fun has(species: String): Boolean =
         ART.containsKey(species.removePrefix("ボス"))
 
-    fun render(monster: WildMonster): PixelSprite {
+    fun render(monster: WildMonster): PixelSprite =
+        PixelSprite.fromArgb(64, 64, renderData(monster))
+
+    /** Directional view for the dungeon: DOWN is the front,
+     * LEFT keeps the front (tails already trail right),
+     * RIGHT mirrors it, UP blanks the face region with the
+     * head colour so the back of the head reads cleanly. */
+    fun renderDir(monster: WildMonster,
+        dir: SpriteDir): PixelSprite {
+        val data = renderData(monster)
+        return when (dir) {
+            SpriteDir.DOWN, SpriteDir.LEFT ->
+                PixelSprite.fromArgb(64, 64, data)
+            SpriteDir.RIGHT -> {
+                val out = IntArray(64 * 64)
+                for (y in 0 until 64) for (x in 0 until 64)
+                    out[y * 64 + x] = data[y * 64 + (63 - x)]
+                PixelSprite.fromArgb(64, 64, out)
+            }
+            SpriteDir.UP -> {
+                // Face bbox from eye-coloured pixels.
+                val eye = 0xFF14100E.toInt()
+                var fx0 = 64; var fy0 = 64; var fx1 = -1; var fy1 = -1
+                for (y in 0 until 42) for (x in 0 until 64)
+                    if (data[y * 64 + x] == eye) {
+                        if (x < fx0) fx0 = x; if (x > fx1) fx1 = x
+                        if (y < fy0) fy0 = y; if (y > fy1) fy1 = y
+                    }
+                if (fx1 >= 0) {
+                    val padX = 3; val padDown = 8
+                    val cx = (fx0 + fx1) / 2
+                    var fill = 0
+                    for (yy in (fy0 - 4).coerceAtLeast(0) until fy0) {
+                        val c = data[yy * 64 + cx]
+                        if (c != 0 && c != eye) { fill = c; break }
+                    }
+                    if (fill != 0) {
+                        for (y in (fy0 - 2).coerceAtLeast(0)..
+                            (fy1 + padDown).coerceAtMost(63))
+                            for (x in (fx0 - padX).coerceAtLeast(0)..
+                                (fx1 + padX).coerceAtMost(63))
+                                if (data[y * 64 + x] != 0)
+                                    data[y * 64 + x] = fill
+                    }
+                }
+                PixelSprite.fromArgb(64, 64, data)
+            }
+        }
+    }
+
+    private fun renderData(monster: WildMonster): IntArray {
         val rows = ART.getValue(monster.species.removePrefix("ボス"))
         val p = pal(monster.element)
+        // Positional shading on base-colour cells: light from above
+        // gives every sprite volume without redrawing the maps.
+        var minY = 32; var maxY = -1
+        rows.forEachIndexed { gy, row ->
+            if (row.any { it != '.' }) {
+                if (gy < minY) minY = gy
+                if (gy > maxY) maxY = gy
+            }
+        }
+        val span = (maxY - minY).coerceAtLeast(1).toFloat()
+        fun shaded(ch: Char, gy: Int): Char {
+            if (ch != 'B') return ch
+            val t = (gy - minY) / span
+            return when {
+                t < 0.26f -> 'L'
+                t > 0.80f -> 'D'
+                else -> 'B'
+            }
+        }
         val data = IntArray(64 * 64)
         rows.forEachIndexed { gy, row ->
             row.forEachIndexed { gx, ch ->
-                val c = color(ch, p)
+                val c = color(shaded(ch, gy), p)
                 if (c != 0) {
                     for (dy in 0..1) for (dx in 0..1) {
                         val x = gx * 2 + dx; val y = gy * 2 + dy
                         if (x in 0 until 64 && y in 0 until 64)
                             data[y * 64 + x] = c
                     }
+                }
+            }
+        }
+        // Eye sparkle: the top-left pixel of each horizontal EE eye
+        // pair turns white, so faces catch the light.
+        rows.forEachIndexed { gy, row ->
+            row.forEachIndexed { gx, ch ->
+                if (ch == 'E' && gx + 1 < row.length &&
+                    row[gx + 1] == 'E' &&
+                    (gy == 0 || rows[gy - 1].getOrNull(gx) != 'E')) {
+                    val x = gx * 2; val y = gy * 2
+                    if (x in 0 until 64 && y in 0 until 64)
+                        data[y * 64 + x] = 0xFFFFFFFF.toInt()
                 }
             }
         }
@@ -97,7 +179,7 @@ object HandArt {
                 }
             }
         }
-        return PixelSprite.fromArgb(64, 64, data)
+        return data
     }
 
     private val ART: Map<String, List<String>> = mapOf(
