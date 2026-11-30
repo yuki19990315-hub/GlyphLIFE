@@ -53,12 +53,13 @@ private enum class TownPanel { NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP }
 @Composable
 fun DungeonScreen(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
-    onState: (QuestState) -> Unit
+    onState: (QuestState) -> Unit,
+    onNavigate: (QuestTab) -> Unit = {}
 ) {
     if (state.dungeonRun.active) {
         DungeonField(state, store, revision, onState)
     } else {
-        TownHome(state, store, revision, onState)
+        TownHome(state, store, revision, onState, onNavigate)
     }
 }
 
@@ -72,7 +73,8 @@ private fun RedRule() {
 @Composable
 private fun TownHome(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
-    onState: (QuestState) -> Unit
+    onState: (QuestState) -> Unit,
+    onNavigate: (QuestTab) -> Unit = {}
 ) {
     var panel by remember { mutableStateOf(TownPanel.NONE) }
     Column(
@@ -138,6 +140,17 @@ private fun TownHome(
                 if (weaponOpen) panel = TownPanel.WEAPON_SHOP
             }
         }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            ShortcutCard("05", "召喚", "モンスター召喚", false,
+                Modifier.weight(1f)) { onNavigate(QuestTab.SUMMON) }
+            Spacer(Modifier.width(10.dp))
+            ShortcutCard("06", "挑戦", "塔とアリーナ", false,
+                Modifier.weight(1f)) { onNavigate(QuestTab.CHALLENGE) }
+        }
+        Spacer(Modifier.height(10.dp))
+        ShortcutCard("07", "相棒ホーム", "相棒と図鑑・合成", false,
+            Modifier.fillMaxWidth()) { onNavigate(QuestTab.HOME) }
         Spacer(Modifier.height(16.dp))
         when (panel) {
             TownPanel.NONE -> Text(
