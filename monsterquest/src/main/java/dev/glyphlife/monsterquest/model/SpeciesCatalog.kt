@@ -1,0 +1,80 @@
+package dev.glyphlife.monsterquest.model
+
+import dev.glyphlife.monsterquest.pixel.MonsterBodyType
+
+/** Field species catalogue: 50 species modelled on real animals,
+ * weapons/tools and plants. Art resolves through the curated family
+ * system by body plan (and name keywords for slime/bat/archer), so
+ * every species renders with its family silhouette, element palette
+ * and personalised variation. hpMod / atkMod flavour each species
+ * on top of the depth scaling in DungeonRules. */
+data class SpeciesDef(
+    val name: String,
+    val element: String,
+    val body: MonsterBodyType,
+    val hpMod: Int = 0,
+    val atkMod: Int = 0
+)
+
+object SpeciesCatalog {
+    val all: List<SpeciesDef> = listOf(
+        // ---- real animals (20)
+        SpeciesDef("ネコ", "草", MonsterBodyType.BEAST, 0, 1),
+        SpeciesDef("イヌ", "雷", MonsterBodyType.BEAST, 2, 0),
+        SpeciesDef("ウサギ", "草", MonsterBodyType.BEAST, -3, 1),
+        SpeciesDef("クマ", "草", MonsterBodyType.BEAST, 9, 0),
+        SpeciesDef("トラ", "火", MonsterBodyType.BEAST, 3, 3),
+        SpeciesDef("オオカミ", "闇", MonsterBodyType.BEAST, 2, 2),
+        SpeciesDef("キツネ", "火", MonsterBodyType.BEAST, 0, 2),
+        SpeciesDef("ゾウ", "草", MonsterBodyType.BEAST, 13, -2),
+        SpeciesDef("パンダ", "草", MonsterBodyType.BEAST, 5, 0),
+        SpeciesDef("コアラ", "草", MonsterBodyType.BEAST, 3, -1),
+        SpeciesDef("ペンギン", "水", MonsterBodyType.AVIAN, 2, 0),
+        SpeciesDef("アザラシ", "水", MonsterBodyType.SPIRIT, 4, -1),
+        SpeciesDef("カメ", "水", MonsterBodyType.GOLEM, 11, -2),
+        SpeciesDef("タコ", "水", MonsterBodyType.SPIRIT, 2, 2),
+        SpeciesDef("サメ", "水", MonsterBodyType.SPIRIT, 4, 4),
+        SpeciesDef("フクロウ", "闇", MonsterBodyType.AVIAN, 0, 2),
+        SpeciesDef("カラス", "闇", MonsterBodyType.AVIAN, 0, 3),
+        SpeciesDef("ワシ", "雷", MonsterBodyType.AVIAN, 3, 3),
+        SpeciesDef("ヘビ", "草", MonsterBodyType.DRAGON, 0, 3),
+        SpeciesDef("カエル", "水", MonsterBodyType.SPIRIT, -2, 1),
+        // ---- insects & small creatures (6)
+        SpeciesDef("チョウ", "草", MonsterBodyType.INSECTOID, -4, 1),
+        SpeciesDef("ハチ", "雷", MonsterBodyType.INSECTOID, -3, 4),
+        SpeciesDef("カブトムシ", "草", MonsterBodyType.INSECTOID, 6, 1),
+        SpeciesDef("クモ", "闇", MonsterBodyType.INSECTOID, 0, 3),
+        SpeciesDef("サソリ", "火", MonsterBodyType.INSECTOID, 2, 4),
+        SpeciesDef("コウモリ", "闇", MonsterBodyType.AVIAN, -2, 2),
+        // ---- weapons & tools, given life (12)
+        SpeciesDef("つるぎ", "光", MonsterBodyType.BIPED, 0, 4),
+        SpeciesDef("カタナ", "雷", MonsterBodyType.BIPED, -2, 5),
+        SpeciesDef("ダガー", "闇", MonsterBodyType.BIPED, -3, 4),
+        SpeciesDef("やり", "雷", MonsterBodyType.BIPED, 0, 3),
+        SpeciesDef("おの", "火", MonsterBodyType.GOLEM, 4, 3),
+        SpeciesDef("ハンマー", "雷", MonsterBodyType.GOLEM, 5, 2),
+        SpeciesDef("たて", "光", MonsterBodyType.GOLEM, 12, -3),
+        SpeciesDef("ゆみ", "草", MonsterBodyType.BIPED, -2, 4),
+        SpeciesDef("ブーメラン", "雷", MonsterBodyType.MECHA, -2, 3),
+        SpeciesDef("まほうのホウキ", "闇", MonsterBodyType.SPIRIT, -2, 2),
+        SpeciesDef("ランタン", "火", MonsterBodyType.SPIRIT, 0, 1),
+        SpeciesDef("まどうしょ", "闇", MonsterBodyType.SPIRIT, 2, 3),
+        // ---- plants (8)
+        SpeciesDef("サボテン", "草", MonsterBodyType.GOLEM, 6, 1),
+        SpeciesDef("ヒマワリ", "光", MonsterBodyType.BIPED, 0, 1),
+        SpeciesDef("チューリップ", "火", MonsterBodyType.BIPED, -2, 1),
+        SpeciesDef("キノコ", "草", MonsterBodyType.BIPED, 2, 0),
+        SpeciesDef("バラ", "草", MonsterBodyType.BIPED, -1, 3),
+        SpeciesDef("タケノコ", "草", MonsterBodyType.BIPED, 3, 0),
+        SpeciesDef("カボチャ", "火", MonsterBodyType.GOLEM, 7, 0),
+        SpeciesDef("モモ", "光", MonsterBodyType.BIPED, 0, 0),
+        // ---- fantasy & others (4)
+        SpeciesDef("スライム", "水", MonsterBodyType.SPIRIT, 2, -1),
+        SpeciesDef("ゆうれい", "闇", MonsterBodyType.SPIRIT, -2, 2),
+        SpeciesDef("ロボット", "雷", MonsterBodyType.MECHA, 6, 2),
+        SpeciesDef("ユニコーン", "光", MonsterBodyType.BEAST, 3, 3)
+    )
+
+    fun random(rng: kotlin.random.Random): SpeciesDef =
+        all[rng.nextInt(all.size)]
+}

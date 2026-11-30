@@ -47,7 +47,9 @@ object RoadGearRules {
         RoadGear("moon_cloak","月光のローブ",RoadGearSlot.ARMOR,270,
             RelicStats(defense=3,heal=3)),
         RoadGear("ember_armor","紅蓮の鎧",RoadGearSlot.ARMOR,340,
-            RelicStats(defense=5))
+            RelicStats(defense=5)),
+        RoadGear(DungeonRules.HEAL_BOOTS_ID,"歩く癒しの靴",
+            RoadGearSlot.ARMOR,260,RelicStats(heal=2))
     )
     val sets=listOf(
         RoadGearSet("steel_blade","steel_guard",listOf(
