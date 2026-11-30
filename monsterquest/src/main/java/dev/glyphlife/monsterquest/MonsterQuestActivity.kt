@@ -480,12 +480,10 @@ class MonsterQuestActivity : ComponentActivity() {
             ) {
                 Scaffold(
                     topBar={
-                        {
-                            Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
-                                Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
-                                    style=MaterialTheme.typography.titleMedium,
-                                    color=Color(0xFFF5F5F5))
-                            }
+                        Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
+                            Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
+                                style=MaterialTheme.typography.titleMedium,
+                                color=Color(0xFFF5F5F5))
                         }
                     },
                     bottomBar={
