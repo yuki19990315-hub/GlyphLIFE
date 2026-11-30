@@ -3,19 +3,27 @@ package dev.glyphlife.monsterquest.model
 import dev.glyphlife.monsterquest.pixel.MonsterBodyType
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.random.Random
 
-/** Mystery-dungeon style core (the game's main mode).
- * Grid movement, one tile per turn; after every player action all
- * enemies act once. Town functions are shortcut panels, not a place:
- * party editing, house storage, and shops that unlock as the deepest
- * dungeon floor grows. The run itself is session-only; bag, storage
- * and maxDepth persist. */
+/** Mystery-dungeon core, modelled on the Pokemon Mystery Dungeon
+ * loop: 8-direction grid movement, one action per turn for everyone,
+ * party members follow and fight beside the leader, hunger drains
+ * as you walk, hidden traps, a boss floor every 5 floors, and
+ * defeated monsters sometimes ask to join (recruitment replaces
+ * both summoning and capture). Town functions stay shortcut panels.
+ * The run is session-only; bag, storage and maxDepth persist. */
 data class DungeonEnemy(
     val foe: WildMonster, val hp: Int, val x: Int, val y: Int
 )
 
+data class DungeonFollower(
+    val monster: WildMonster, val hp: Int, val x: Int, val y: Int
+)
+
 data class FloorItem(val kind: String, val x: Int, val y: Int)
+
+data class FloorTrap(val kind: String, val x: Int, val y: Int)
 
 data class DungeonRun(
     val active: Boolean = false,
@@ -26,28 +34,35 @@ data class DungeonRun(
     val faceX: Int = 0,
     val faceY: Int = 1,
     val hp: Int = DungeonRules.MAX_HP,
+    val belly: Int = DungeonRules.MAX_BELLY,
+    val turnCount: Int = 0,
     val attackBonus: Int = 0,
     val enemies: List<DungeonEnemy> = emptyList(),
+    val followers: List<DungeonFollower> = emptyList(),
     val items: List<FloorItem> = emptyList(),
+    val traps: List<FloorTrap> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
 )
 
 object DungeonRules {
     const val MAX_HP = 100
+    const val MAX_BELLY = 100
     const val BAG_CAP = 12
     const val STORAGE_CAP = 40
     const val MAP_W = 19
     const val MAP_H = 25
     const val ITEM_SHOP_DEPTH = 2
     const val WEAPON_SHOP_DEPTH = 4
+    const val RECRUIT_PERCENT = 15
 
-    val ITEM_KINDS = setOf("POTION", "POWER", "WARP")
+    val ITEM_KINDS = setOf("POTION", "POWER", "WARP", "APPLE")
 
     fun itemLabel(kind: String): String = when (kind) {
         "POTION" -> "回復薬"
         "POWER" -> "ちからのタネ"
         "WARP" -> "帰還のオーブ"
+        "APPLE" -> "リンゴ"
         else -> kind
     }
 
@@ -55,6 +70,7 @@ object DungeonRules {
         "POTION" -> 30
         "POWER" -> 80
         "WARP" -> 50
+        "APPLE" -> 20
         else -> 0
     }
 
@@ -128,31 +144,58 @@ object DungeonRules {
         val start = rooms.first(); val goal = rooms.last()
         g[goal.cy][goal.cx] = '>'
         val grid = g.map { String(it) }
-        fun freeCell(far: Boolean): Pair<Int, Int>? {
+        fun freeCell(far: Boolean, avoid: List<Pair<Int, Int>>): Pair<Int, Int>? {
             repeat(40) {
                 val x = rng.nextInt(1, MAP_W - 1)
                 val y = rng.nextInt(1, MAP_H - 1)
                 if (g[y][x] != '.') return@repeat
+                if ((x to y) in avoid) return@repeat
                 val d = abs(x - start.cx) + abs(y - start.cy)
                 if (far && d < 7) return@repeat
                 return x to y
             }
             return null
         }
+        val taken = mutableListOf<Pair<Int, Int>>()
         val enemies = (0 until (3 + depth).coerceAtMost(8)).mapNotNull {
-            val c = freeCell(true) ?: return@mapNotNull null
+            val c = freeCell(true, taken) ?: return@mapNotNull null
+            taken += c
             val foe = makeFoe(rng, depth)
             DungeonEnemy(foe, foe.maxHp, c.first, c.second)
+        }.toMutableList()
+        // Boss floor every 5 floors: a big foe guards the stairs room.
+        if (depth % 5 == 0) {
+            val base = makeFoe(rng, depth)
+            val boss = base.copy(
+                maxHp = base.maxHp * 3, attack = base.attack + 4,
+                isBoss = true, species = "ボス" + base.species
+            )
+            val spots = listOf(
+                goal.cx + 1 to goal.cy, goal.cx - 1 to goal.cy,
+                goal.cx to goal.cy + 1, goal.cx to goal.cy - 1
+            )
+            val spot = spots.firstOrNull {
+                it.first in 0 until MAP_W && it.second in 0 until MAP_H &&
+                    g[it.second][it.first] == '.'
+            } ?: (goal.cx to goal.cy)
+            enemies += DungeonEnemy(boss, boss.maxHp, spot.first, spot.second)
         }
-        val kinds = listOf("POTION", "POTION", "POWER", "WARP")
+        val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP")
         val items = (0 until rng.nextInt(2, 4)).mapNotNull {
-            val c = freeCell(false) ?: return@mapNotNull null
+            val c = freeCell(false, taken) ?: return@mapNotNull null
+            taken += c
             FloorItem(kinds[rng.nextInt(kinds.size)], c.first, c.second)
+        }
+        val traps = (0 until rng.nextInt(2, 4)).mapNotNull {
+            val c = freeCell(false, taken) ?: return@mapNotNull null
+            taken += c
+            FloorTrap(if (rng.nextBoolean()) "DMG" else "WARP",
+                c.first, c.second)
         }
         return DungeonRun(
             active = true, depth = depth, grid = grid,
             px = start.cx, py = start.cy,
-            enemies = enemies, items = items,
+            enemies = enemies, items = items, traps = traps,
             message = "B" + depth + "F に降りた",
             log = listOf("B" + depth + "F に降りた")
         )
@@ -162,10 +205,27 @@ object DungeonRules {
         y in run.grid.indices && x in 0 until MAP_W &&
             run.grid[y][x] != '#'
 
+    private fun cheb(x0: Int, y0: Int, x1: Int, y1: Int): Int =
+        max(abs(x0 - x1), abs(y0 - y1))
+
     fun start(state: QuestState, rng: Random = Random.Default): QuestState {
         val floor = genFloor(1, rng)
+        // Party members follow the leader onto the field.
+        val spots = listOf(
+            floor.px - 1 to floor.py, floor.px + 1 to floor.py,
+            floor.px to floor.py + 1
+        )
+        val followers = state.partyIds.mapNotNull {
+            state.captures.firstOrNull { m -> m.id == it }
+        }.mapIndexedNotNull { i, m ->
+            val spot = spots.getOrNull(i)?.takeIf {
+                walkable(floor, it.first, it.second)
+            } ?: (floor.px to floor.py + 1)
+            DungeonFollower(m, m.maxHp, spot.first, spot.second)
+        }
         return state.copy(
             dungeonRun = floor.copy(
+                followers = followers,
                 message = "ダンジョンに入った！ 階段（▼）を探そう",
                 log = listOf("ダンジョンに入った！ 階段（▼）を探そう")
             ),
@@ -179,44 +239,184 @@ object DungeonRules {
         message = msg, log = (run.log + msg).takeLast(4)
     )
 
+    private fun sign(v: Int): Int = when {
+        v > 0 -> 1; v < 0 -> -1; else -> 0
+    }
+
+    /** Recruitment roll after a foe falls. Exposed for tests. */
+    fun tryRecruit(state: QuestState, runIn: DungeonRun, foe: WildMonster,
+        rng: Random, chancePct: Int = RECRUIT_PERCENT): QuestState {
+        if (foe.isBoss || state.captures.size >= 100) return state
+        if (rng.nextInt(100) >= chancePct) return state
+        val member = TalentRules.awaken(foe.copy(isBoss = false))
+        var run = say(runIn,
+            foe.species + " が仲間になりたがっている！ 仲間になった")
+        var next = state.copy(
+            captures = state.captures + member,
+            dungeonRun = run
+        )
+        if (next.partyIds.size < 3) {
+            next = next.copy(partyIds = next.partyIds + member.id)
+            if (run.followers.size < 3) {
+                run = run.copy(
+                    followers = run.followers + DungeonFollower(
+                        member, member.maxHp, run.px, run.py)
+                )
+                next = next.copy(dungeonRun = run)
+            }
+        }
+        return next
+    }
+
+    private fun killReward(state: QuestState, runIn: DungeonRun,
+        target: DungeonEnemy, rng: Random): QuestState {
+        var next = state.copy(
+            dungeonRun = say(runIn, target.foe.species + " を倒した！ +30G"),
+            tapRun = state.tapRun.copy(
+                gold = (state.tapRun.gold + 30).coerceAtMost(999999)
+            )
+        )
+        next = tryRecruit(next, next.dungeonRun, target.foe, rng)
+        return next
+    }
+
+    private fun followersAct(state: QuestState, runIn: DungeonRun,
+        rng: Random, leaderPrev: Pair<Int, Int>): QuestState {
+        var next = state
+        var run = runIn
+        val prevs = run.followers.map { it.x to it.y }
+        val updated = mutableListOf<DungeonFollower>()
+        for ((i, f) in run.followers.withIndex()) {
+            if (f.hp <= 0) { updated += f; continue }
+            var cur = f
+            val foe = run.enemies.filter { it.hp > 0 }
+                .minByOrNull { cheb(f.x, f.y, it.x, it.y) }
+                ?.takeIf { cheb(f.x, f.y, it.x, it.y) == 1 }
+            if (foe != null) {
+                val dmg = 4 + f.monster.level
+                val hp = (foe.hp - dmg).coerceAtLeast(0)
+                run = run.copy(enemies = run.enemies.map {
+                    if (it === foe) it.copy(hp = hp) else it
+                })
+                run = say(run, f.monster.species + " の攻撃！ " +
+                    foe.foe.species + " に " + dmg)
+                next = next.copy(dungeonRun = run)
+                if (hp <= 0) {
+                    next = killReward(next, run, foe, rng)
+                    run = next.dungeonRun
+                }
+            } else {
+                val anchor = if (i == 0) leaderPrev else prevs[i - 1]
+                val far = cheb(f.x, f.y, run.px, run.py) > 8
+                if (far) {
+                    cur = f.copy(x = anchor.first, y = anchor.second)
+                } else if (cheb(f.x, f.y, anchor.first, anchor.second) > 1 ||
+                    (f.x == anchor.first && f.y == anchor.second)) {
+                    val dx = sign(anchor.first - f.x)
+                    val dy = sign(anchor.second - f.y)
+                    val options = listOf(
+                        dx to dy, dx to 0, 0 to dy,
+                        -dy to dx, dy to -dx
+                    )
+                    for ((ox, oy) in options) {
+                        if (ox == 0 && oy == 0) continue
+                        val nx = f.x + ox; val ny = f.y + oy
+                        if (!walkable(run, nx, ny)) continue
+                        if (nx == run.px && ny == run.py) continue
+                        if (run.enemies.any {
+                            it.hp > 0 && it.x == nx && it.y == ny
+                        }) continue
+                        if (updated.any { it.x == nx && it.y == ny }) continue
+                        cur = f.copy(x = nx, y = ny); break
+                    }
+                }
+            }
+            updated += cur
+            run = run.copy(followers = updated + run.followers.drop(i + 1))
+            next = next.copy(dungeonRun = run)
+        }
+        return next
+    }
+
+    private fun bellyTick(state: QuestState): QuestState {
+        var run = state.dungeonRun
+        val turns = run.turnCount + 1
+        run = run.copy(turnCount = turns)
+        if (turns % 2 == 0 && run.belly > 0)
+            run = run.copy(belly = run.belly - 1)
+        if (run.belly <= 0) {
+            val hp = (run.hp - 1).coerceAtLeast(0)
+            run = say(run.copy(hp = hp), "おなかが空っぽでHPが減った…")
+            if (hp <= 0) {
+                return state.copy(
+                    dungeonRun = say(run.copy(active = false),
+                        "力尽きた… 街に戻った")
+                )
+            }
+        }
+        return state.copy(dungeonRun = run)
+    }
+
     private fun enemiesAct(state: QuestState, runIn: DungeonRun,
         rng: Random): QuestState {
         var run = runIn
         val moved = mutableListOf<DungeonEnemy>()
         for (e in run.enemies) {
             if (e.hp <= 0) { moved += e; continue }
-            val dx = run.px - e.x; val dy = run.py - e.y
-            val dist = abs(dx) + abs(dy)
-            if (dist == 1) {
-                val hp = (run.hp - e.foe.attack).coerceAtLeast(0)
-                run = say(run.copy(hp = hp),
-                    e.foe.species + " の攻撃！ HP-" + e.foe.attack)
-                moved += e
-                if (hp <= 0) {
-                    val dead = say(run.copy(active = false),
-                        "やられた… 街に戻った")
-                    return state.copy(dungeonRun = dead)
+            // Nearest target: leader (index -1) or a follower index.
+            data class T(val idx: Int, val x: Int, val y: Int, val d: Int)
+            val targets = mutableListOf(T(-1, run.px, run.py,
+                cheb(e.x, e.y, run.px, run.py)))
+            run.followers.forEachIndexed { i, f ->
+                if (f.hp > 0) targets += T(i, f.x, f.y,
+                    cheb(e.x, e.y, f.x, f.y))
+            }
+            val t = targets.minByOrNull { it.d }!!
+            if (t.d == 1) {
+                if (t.idx == -1) {
+                    val hp = (run.hp - e.foe.attack).coerceAtLeast(0)
+                    run = say(run.copy(hp = hp),
+                        e.foe.species + " の攻撃！ HP-" + e.foe.attack)
+                    moved += e
+                    if (hp <= 0) {
+                        return state.copy(dungeonRun = say(
+                            run.copy(active = false, enemies = moved +
+                                run.enemies.drop(moved.size)),
+                            "やられた… 街に戻った"))
+                    }
+                } else {
+                    val f = run.followers[t.idx]
+                    val hp = (f.hp - e.foe.attack).coerceAtLeast(0)
+                    run = if (hp <= 0) {
+                        say(run.copy(followers = run.followers - f),
+                            f.monster.species + " は倒れた… 街で休んでいる")
+                    } else {
+                        say(run.copy(followers = run.followers.map {
+                            if (it === f) it.copy(hp = hp) else it
+                        }), e.foe.species + " の攻撃！ " +
+                            f.monster.species + " に " + e.foe.attack)
+                    }
+                    moved += e
                 }
                 continue
             }
             var ne = e
-            if (dist <= 7 || rng.nextInt(4) == 0) {
-                val options = if (dist <= 7) {
-                    if (abs(dx) >= abs(dy))
-                        listOf(intArrayOf(sign(dx), 0), intArrayOf(0, sign(dy)))
-                    else
-                        listOf(intArrayOf(0, sign(dy)), intArrayOf(sign(dx), 0))
+            if (t.d <= 7 || rng.nextInt(4) == 0) {
+                val dirs = if (t.d <= 7) {
+                    val dx = sign(t.x - e.x); val dy = sign(t.y - e.y)
+                    listOf(dx to dy, dx to 0, 0 to dy, -dy to dx, dy to -dx)
                 } else {
-                    listOf(
-                        intArrayOf(1, 0), intArrayOf(-1, 0),
-                        intArrayOf(0, 1), intArrayOf(0, -1)
-                    ).shuffled(rng)
+                    (-1..1).flatMap { a -> (-1..1).map { b -> a to b } }
+                        .filter { it != (0 to 0) }.shuffled(rng)
                 }
-                for (o in options) {
-                    if (o[0] == 0 && o[1] == 0) continue
-                    val nx = e.x + o[0]; val ny = e.y + o[1]
+                for ((ox, oy) in dirs) {
+                    if (ox == 0 && oy == 0) continue
+                    val nx = e.x + ox; val ny = e.y + oy
                     if (!walkable(run, nx, ny)) continue
                     if (nx == run.px && ny == run.py) continue
+                    if (run.followers.any {
+                        it.hp > 0 && it.x == nx && it.y == ny
+                    }) continue
                     if (moved.any { it.hp > 0 && it.x == nx && it.y == ny })
                         continue
                     if (run.enemies.any {
@@ -231,8 +431,15 @@ object DungeonRules {
         return state.copy(dungeonRun = run.copy(enemies = moved))
     }
 
-    private fun sign(v: Int): Int = when {
-        v > 0 -> 1; v < 0 -> -1; else -> 0
+    /** followers -> hunger -> enemies, once per player action. */
+    private fun endTurn(state: QuestState, rng: Random,
+        leaderPrev: Pair<Int, Int>): QuestState {
+        if (!state.dungeonRun.active) return state
+        var next = followersAct(state, state.dungeonRun, rng, leaderPrev)
+        if (!next.dungeonRun.active) return next
+        next = bellyTick(next)
+        if (!next.dungeonRun.active) return next
+        return enemiesAct(next, next.dungeonRun, rng)
     }
 
     private fun strike(state: QuestState, runIn: DungeonRun,
@@ -242,48 +449,75 @@ object DungeonRules {
         var run = runIn.copy(enemies = runIn.enemies.map {
             if (it === target) it.copy(hp = hp) else it
         })
-        run = if (hp <= 0) say(run, target.foe.species + " を倒した！ +30G")
+        run = if (hp <= 0) run
             else say(run, target.foe.species + " に " + dmg + " ダメージ")
         var next = state.copy(dungeonRun = run)
-        if (hp <= 0) next = next.copy(
-            tapRun = next.tapRun.copy(
-                gold = (next.tapRun.gold + 30).coerceAtMost(999999)
-            )
-        )
-        return enemiesAct(next, next.dungeonRun, rng)
+        if (hp <= 0) next = killReward(next, run, target, rng)
+        return endTurn(next, rng, runIn.px to runIn.py)
     }
 
-    /** Move one tile (or attack the enemy standing there). One turn. */
+    /** Move one tile (8 directions) or attack the enemy there. */
     fun step(state: QuestState, dx: Int, dy: Int,
         rng: Random = Random.Default): QuestState {
         val run = state.dungeonRun
         if (!run.active || (dx == 0 && dy == 0)) return state
+        val prev = run.px to run.py
         val faced = run.copy(faceX = dx, faceY = dy)
         val tx = run.px + dx; val ty = run.py + dy
         val foe = faced.enemies.firstOrNull {
             it.hp > 0 && it.x == tx && it.y == ty
         }
         if (foe != null) return strike(state, faced, foe, rng)
-        if (!walkable(faced, tx, ty)) {
+        if (!walkable(faced, tx, ty))
             return state.copy(dungeonRun = say(faced, "壁がある"))
-        }
         var moved = faced.copy(px = tx, py = ty)
+        var next = state.copy(dungeonRun = moved)
+        // Traps trigger under the leader's feet.
+        val trap = moved.traps.firstOrNull { it.x == tx && it.y == ty }
+        if (trap != null) {
+            moved = moved.copy(traps = moved.traps - trap)
+            when (trap.kind) {
+                "DMG" -> {
+                    val hp = (moved.hp - 10).coerceAtLeast(0)
+                    moved = say(moved.copy(hp = hp),
+                        "ダメージのワナ！ HP-10")
+                    if (hp <= 0) return state.copy(
+                        dungeonRun = say(moved.copy(active = false),
+                            "力尽きた… 街に戻った"))
+                }
+                "WARP" -> {
+                    val cells = mutableListOf<Pair<Int, Int>>()
+                    for (y in moved.grid.indices)
+                        for (x in 0 until MAP_W)
+                            if (moved.grid[y][x] == '.') cells += x to y
+                    val cell = cells[rng.nextInt(cells.size)]
+                    moved = say(moved.copy(px = cell.first, py = cell.second),
+                        "ワープのワナ！ どこかへ飛ばされた")
+                }
+            }
+            next = state.copy(dungeonRun = moved)
+        }
         // Stairs: descend (no enemy turn on the new floor).
         if (moved.grid[ty][tx] == '>') {
             val floor = genFloor(moved.depth + 1, rng)
-            val next = moved.copy(
+            val descended = moved.copy(
                 depth = moved.depth + 1, grid = floor.grid,
                 px = floor.px, py = floor.py,
-                enemies = floor.enemies, items = floor.items
+                enemies = floor.enemies, items = floor.items,
+                traps = floor.traps,
+                followers = moved.followers.map {
+                    it.copy(x = floor.px, y = floor.py)
+                }
             )
+            var msg = "B" + descended.depth + "F に降りた"
+            if (descended.depth % 5 == 0) msg += "。強い気配がする…"
             return state.copy(
-                dungeonRun = say(next, "B" + next.depth + "F に降りた"),
-                maxDepth = maxOf(state.maxDepth, next.depth)
+                dungeonRun = say(descended, msg),
+                maxDepth = maxOf(state.maxDepth, descended.depth)
             )
         }
         // Item pickup.
         val item = moved.items.firstOrNull { it.x == tx && it.y == ty }
-        var next = state.copy(dungeonRun = moved)
         if (item != null) {
             if (next.bagItems.size < BAG_CAP) {
                 next = next.copy(
@@ -293,13 +527,14 @@ object DungeonRules {
                         itemLabel(item.kind) + " を拾った")
                 )
             } else {
-                next = next.copy(dungeonRun = say(moved, "バッグがいっぱいだ"))
+                next = next.copy(
+                    dungeonRun = say(moved, "バッグがいっぱいだ"))
             }
         }
-        return enemiesAct(next, next.dungeonRun, rng)
+        return endTurn(next, rng, prev)
     }
 
-    /** Attack the enemy in the faced cell. One turn. */
+    /** Attack the enemy in the faced cell (or any adjacent). One turn. */
     fun attack(state: QuestState, rng: Random = Random.Default): QuestState {
         val run = state.dungeonRun
         if (!run.active) return state
@@ -307,14 +542,15 @@ object DungeonRules {
             it.hp > 0 && it.x == run.px + run.faceX &&
                 it.y == run.py + run.faceY
         } ?: run.enemies.firstOrNull {
-            it.hp > 0 && abs(it.x - run.px) + abs(it.y - run.py) == 1
+            it.hp > 0 && cheb(it.x, it.y, run.px, run.py) == 1
         } ?: return state.copy(dungeonRun = say(run, "近くに敵がいない"))
         return strike(state, run, target, rng)
     }
 
     fun waitTurn(state: QuestState, rng: Random = Random.Default): QuestState {
-        if (!state.dungeonRun.active) return state
-        return enemiesAct(state, state.dungeonRun, rng)
+        val run = state.dungeonRun
+        if (!run.active) return state
+        return endTurn(state, rng, run.px to run.py)
     }
 
     fun useItem(state: QuestState, kind: String,
@@ -334,7 +570,16 @@ object DungeonRules {
                         run.copy(hp = (run.hp + 50).coerceAtMost(MAX_HP)),
                         "回復薬！ HP+50")
                 )
-                enemiesAct(healed, healed.dungeonRun, rng)
+                endTurn(healed, rng, run.px to run.py)
+            }
+            "APPLE" -> {
+                val fed = base.copy(
+                    dungeonRun = say(
+                        run.copy(
+                            belly = (run.belly + 50).coerceAtMost(MAX_BELLY)),
+                        "リンゴを食べた！ おなか+50")
+                )
+                endTurn(fed, rng, run.px to run.py)
             }
             "POWER" -> {
                 val buffed = base.copy(
@@ -342,7 +587,7 @@ object DungeonRules {
                         run.copy(attackBonus = run.attackBonus + 3),
                         "ちからのタネ！ この冒険中 攻撃+3")
                 )
-                enemiesAct(buffed, buffed.dungeonRun, rng)
+                endTurn(buffed, rng, run.px to run.py)
             }
             else -> state
         }
@@ -354,52 +599,6 @@ object DungeonRules {
             dungeonRun = say(state.dungeonRun.copy(active = false),
                 "冒険をあきらめて街に戻った")
         )
-    }
-
-    // ------------------------------------------------------------ capture
-
-    private fun adjacentEnemy(run: DungeonRun): DungeonEnemy? =
-        run.enemies.filter { it.hp > 0 }.minByOrNull {
-            abs(it.x - run.px) + abs(it.y - run.py)
-        }?.takeIf { abs(it.x - run.px) + abs(it.y - run.py) == 1 }
-
-    fun captureChance(state: QuestState): Int {
-        val run = state.dungeonRun
-        if (!run.active || state.captureOrbs <= 0 ||
-            state.captures.size >= 100) return 0
-        val target = adjacentEnemy(run) ?: return 0
-        val weakened = (target.foe.maxHp - target.hp) * 100 /
-            target.foe.maxHp.coerceAtLeast(1)
-        if (weakened < 55) return 0
-        return (30 + weakened / 2).coerceIn(30, 90)
-    }
-
-    fun capture(state: QuestState, rng: Random = Random.Default): QuestState {
-        val run = state.dungeonRun
-        val chance = captureChance(state)
-        if (chance <= 0) return state.copy(
-            dungeonRun = say(run, "隣の敵を弱らせてから（55%以上）捕獲しよう")
-        )
-        val target = adjacentEnemy(run)!!
-        val spent = state.copy(captureOrbs = state.captureOrbs - 1)
-        if (rng.nextInt(100) < chance) {
-            val member = TalentRules.awaken(target.foe.copy(isBoss = false))
-            val joined = spent.copy(
-                captures = spent.captures + member,
-                partyIds = if (spent.partyIds.size < 3)
-                    spent.partyIds + member.id else spent.partyIds,
-                dungeonRun = say(
-                    run.copy(enemies = run.enemies.map {
-                        if (it === target) it.copy(hp = 0) else it
-                    }),
-                    "捕獲成功！ " + target.foe.species + " が仲間になった")
-            )
-            return enemiesAct(joined, joined.dungeonRun, rng)
-        }
-        val failed = spent.copy(
-            dungeonRun = say(run, "捕獲失敗（成功率" + chance + "%）")
-        )
-        return enemiesAct(failed, failed.dungeonRun, rng)
     }
 
     // ------------------------------------------------------------ town

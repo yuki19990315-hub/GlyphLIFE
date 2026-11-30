@@ -586,44 +586,6 @@ class MonsterQuestActivity : ComponentActivity() {
                                 revision=artworkRevision,
                                 onState={ update(it) },
                                 onNavigate={ selectedTab=it })
-                            QuestTab.SUMMON -> QuestSummon(
-                                state=state,
-                                description=aiDescription,busy=aiBusy,
-                                onDescription={ aiDescription=it.take(250) },
-                                onLocalSummon=::createOfflineMonster,
-                                onOffline={
-                                    val block=SummonAccess.commonBlock(state,aiBusy)
-                                    if(block!=null)notify("召喚不可：$block")
-                                    else {
-                                        val next=TapAdventure.offlineSummon(state)
-                                        if(next==state)notify("召喚できません。戦闘状態を確認してください")
-                                        else {
-                                            update(next)
-                                            notify("オフライン召喚成功！ ホームに仲間が追加されました")
-                                        }
-                                    }
-                                }
-                            ) {
-                                MonsterDesignerPanel(
-                                    enabled=SummonAccess.commonBlock(state,aiBusy)==null,
-                                    store=artworkStore,revision=artworkRevision,
-                                    onSummon={ prototype ->
-                                        runCatching {
-                                            check(SummonAccess.commonBlock(state,aiBusy)==null) {
-                                                SummonAccess.commonBlock(state,aiBusy)
-                                                    ?: "召喚できません"
-                                            }
-                                            val monster=MonsterPrototypeFactory.summon(
-                                                prototype,1)
-                                            val next=TapAdventure.registerSummon(state,monster)
-                                            check(next!=state) { "召喚条件が変わりました" }
-                                            update(next)
-                                            notify("ドット絵モンスターを召喚しました")
-                                        }.onFailure { notify("召喚失敗："+it.message) }
-                                    },
-                                    onExportPng=::exportPixelPng
-                                )
-                            }
                             QuestTab.CHALLENGE -> QuestChallenge(
                                 state=state,store=artworkStore,revision=artworkRevision,
                                 onStartTower={update(ChallengeRules.startTower(state))},

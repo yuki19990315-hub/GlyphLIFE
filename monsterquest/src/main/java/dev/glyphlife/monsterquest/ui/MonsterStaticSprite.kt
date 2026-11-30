@@ -21,12 +21,16 @@ import dev.glyphlife.monsterquest.pixel.PixelAssetPipeline
 @Composable
 fun MonsterStaticSprite(
     monster: WildMonster, modifier: Modifier = Modifier,
-    store: MonsterArtworkStore? = null, revision: Int = 0
+    store: MonsterArtworkStore? = null, revision: Int = 0,
+    direction: dev.glyphlife.monsterquest.pixel.SpriteDir =
+        dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN
 ) {
-    val sprite = remember(monster, store, revision) {
+    val sprite = remember(monster, store, revision, direction) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
+        val directed = dev.glyphlife.monsterquest.pixel.DirectionalSprite
+            .transform(master, direction)
         PixelAssetPipeline.toBitmap(
-            GbaMonsterArtStandard.fitWithMargin(master,9)
+            GbaMonsterArtStandard.fitWithMargin(directed,9)
         ).asImageBitmap()
     }
     Image(
