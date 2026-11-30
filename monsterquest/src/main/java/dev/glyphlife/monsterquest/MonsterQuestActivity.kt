@@ -534,16 +534,16 @@ class MonsterQuestActivity : ComponentActivity() {
 
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFFFFDFA7), background = Color(0xFF111923),
-                    surface = Color(0xFF222A34))
+                    primary = Color(0xFFF5F5F5), background = Color(0xFF000000),
+                    surface = Color(0xFF161616))
             ) {
                 Scaffold(
                     topBar={
                         if(selectedTab!=QuestTab.EXPLORE) {
-                            Surface(tonalElevation=2.dp,color=Color(0xFF121B30)) {
-                                Text("MONSTER QUEST / v5.8.0",Modifier.padding(14.dp),
+                            Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
+                                Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
                                     style=MaterialTheme.typography.titleMedium,
-                                    color=Color(0xFFFFD990))
+                                    color=Color(0xFFF5F5F5))
                             }
                         }
                     },

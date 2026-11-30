@@ -18,10 +18,10 @@ import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
 
-private val CGold=Color(0xFFFFD990)
-private val CBlue=Color(0xFF91CBFF)
-private val CSurface=Color(0xFF17243F)
-private val CBorder=Color(0xFF5E7399)
+private val CGold=Color(0xFFF5F5F5)
+private val CBlue=Color(0xFFB8B8B8)
+private val CSurface=Color(0xFF111111)
+private val CBorder=Color(0xFF3D3D3D)
 
 /** A fourth functional tab rather than the former feature-locked placeholder. */
 @Composable
@@ -105,7 +105,7 @@ fun QuestChallenge(
             }
             Text("※アリーナは完全オフラインのNPC模擬戦です。"+
                 "他プレイヤーとのオンライン対戦・ランキングはありません。",
-                color=Color(0xFFBBC9DB),style=MaterialTheme.typography.bodySmall)
+                color=Color(0xFFC9C9C9),style=MaterialTheme.typography.bodySmall)
         } else {
             val tower=c.mode==ChallengeMode.TOWER
             Row(
@@ -136,7 +136,7 @@ fun QuestChallenge(
                             LinearProgressIndicator(
                                 progress={c.playerHp.toFloat()/TalentRules.maxHp(state)},modifier=Modifier.fillMaxWidth(),
                                 color=Color(0xFF7CE3AC),
-                                trackColor=Color(0xFF38405A))
+                                trackColor=Color(0xFF2A2A2A))
                             Text("HP "+c.playerHp+"/"+TalentRules.maxHp(state),color=Color.White,
                                 style=MaterialTheme.typography.labelSmall)
                         }
@@ -150,7 +150,7 @@ fun QuestChallenge(
                                         (c.opponent?.maxHp ?: 1).coerceAtLeast(1)
                                 },modifier=Modifier.fillMaxWidth(),
                                 color=Color(0xFFF88394),
-                                trackColor=Color(0xFF38405A))
+                                trackColor=Color(0xFF2A2A2A))
                             Text(c.opponentHp.toString()+" / "+
                                 (c.opponent?.maxHp ?: 0),color=Color.White,
                                 style=MaterialTheme.typography.labelSmall)
@@ -207,14 +207,14 @@ fun QuestChallenge(
             }
             Card(colors=CardDefaults.cardColors(containerColor=CSurface)) {
                 Text(c.message,Modifier.fillMaxWidth().padding(12.dp),
-                    color=Color(0xFFF4E6CD),
+                    color=Color(0xFFF5F5F5),
                     style=MaterialTheme.typography.bodyMedium)
             }
             Button(onClick=onAttack,Modifier.fillMaxWidth().height(65.dp),
                 shape=RoundedCornerShape(12.dp),
                 colors=ButtonDefaults.buttonColors(
-                    containerColor=Color(0xFFBC903D),
-                    contentColor=Color(0xFF151B2C))) {
+                    containerColor=Color(0xFFD71921),
+                    contentColor=Color(0xFFFFFFFF))) {
                 Text("⚔  タップ連打で攻撃  ⚔",
                     fontWeight=FontWeight.Black,
                     style=MaterialTheme.typography.titleLarge)
@@ -294,7 +294,7 @@ private fun ModeCard(
                 style=MaterialTheme.typography.labelMedium)
             Button(onClick=onClick,enabled=enabled,
                 modifier=Modifier.fillMaxWidth(),
-                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF3F5282))) {
+                colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF262626))) {
                 Text(title+"に挑戦")
             }
         }

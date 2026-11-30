@@ -25,9 +25,9 @@ import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
 import kotlin.math.roundToInt
 
-private val Ink=Color(0xFF0F172A)
-private val Gold=Color(0xFFFFD990)
-private val Blue=Color(0xFF91CBFF)
+private val Ink=Color(0xFF000000)
+private val Gold=Color(0xFFF5F5F5)
+private val Blue=Color(0xFFB8B8B8)
 
 enum class QuestTab(val label:String,val symbol:String) {
     HOME("ホーム","⌂"), EXPLORE("探検","⚔"),
@@ -38,14 +38,14 @@ enum class QuestTab(val label:String,val symbol:String) {
 fun QuestBottomNavigation(tab:QuestTab,onTab:(QuestTab)->Unit) {
     Row(Modifier.fillMaxWidth().height(68.dp)
         .background(Brush.verticalGradient(listOf(
-            Color(0xFF1B3345),Color(0xFF071A2A))))
-        .border(width=1.dp,color=Color(0xFF987549)),
+            Color(0xFF111111),Color(0xFF000000))))
+        .border(width=1.dp,color=Color(0xFF3D3D3D)),
         verticalAlignment=Alignment.CenterVertically) {
         QuestTab.entries.forEach { item ->
             val selected=tab==item
             Column(Modifier.weight(1f).fillMaxHeight()
                 .padding(3.dp)
-                .background(if(selected)Color(0xFF344752) else Color.Transparent,
+                .background(if(selected)Color(0xFF262626) else Color.Transparent,
                     RoundedCornerShape(6.dp))
                 .border(if(selected)1.dp else 0.dp,
                     if(selected)Gold else Color.Transparent,
@@ -55,7 +55,7 @@ fun QuestBottomNavigation(tab:QuestTab,onTab:(QuestTab)->Unit) {
                 verticalArrangement=Arrangement.Center) {
                 Text(item.symbol,color=if(selected)Gold else Blue,
                     style=MaterialTheme.typography.titleLarge)
-                Text(item.label,color=if(selected)Gold else Color(0xFFAFBBC6),
+                Text(item.label,color=if(selected)Gold else Color(0xFF8A8A8A),
                     style=MaterialTheme.typography.labelSmall,
                     fontWeight=if(selected)FontWeight.Bold else FontWeight.Normal)
             }

@@ -14,8 +14,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.model.*
 
-private val RelicGold=Color(0xFFFFD990)
-private val RelicBlue=Color(0xFF91CBFF)
+private val RelicGold=Color(0xFFF5F5F5)
+private val RelicBlue=Color(0xFFB8B8B8)
 
 /** Player weapon + armor combinations unlock multiple simultaneous passives. */
 @Composable
@@ -48,7 +48,7 @@ fun RoadGearPanel(
                 val owned=gear.id in state.roadGearOwned
                 val equipped=gear.id==wearing?.id
                 Card(colors=CardDefaults.cardColors(
-                    containerColor=if(equipped)Color(0xFF2B4660) else Color(0xFF192944))) {
+                    containerColor=if(equipped)Color(0xFF2B4660) else Color(0xFF101010))) {
                     Row(Modifier.fillMaxWidth().padding(7.dp),
                         verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(7.dp)) {
@@ -132,7 +132,7 @@ fun BossRelicPanel(
             }
         }
         Card(colors=CardDefaults.cardColors(
-            containerColor=Color(0xFF223352))) {
+            containerColor=Color(0xFF161616))) {
             Row(Modifier.fillMaxWidth().padding(10.dp),
                 verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.SpaceBetween) {
@@ -170,7 +170,7 @@ fun BossRelicPanel(
                     }?.key
                     val holderName=owners.firstOrNull{it.first==holder}?.second
                     Card(colors=CardDefaults.cardColors(
-                        containerColor=Color(0xFF192944))) {
+                        containerColor=Color(0xFF101010))) {
                         Row(
                             Modifier.fillMaxWidth().padding(10.dp),
                             verticalAlignment=Alignment.CenterVertically,
