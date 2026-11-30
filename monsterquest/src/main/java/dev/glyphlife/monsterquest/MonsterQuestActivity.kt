@@ -38,7 +38,6 @@ import dev.glyphlife.monsterquest.ui.MonsterBrightnessPreview
 import dev.glyphlife.monsterquest.ui.MonsterArtworkView
 import dev.glyphlife.monsterquest.ui.CaptureLab
 import dev.glyphlife.monsterquest.ui.QuestTab
-import dev.glyphlife.monsterquest.ui.QuestBottomNavigation
 import dev.glyphlife.monsterquest.ui.QuestHome
 import dev.glyphlife.monsterquest.ui.DungeonScreen
 import dev.glyphlife.monsterquest.ui.QuestSummon
@@ -90,7 +89,7 @@ class MonsterQuestActivity : ComponentActivity() {
                     )
                 })
             }
-            var selectedTab by remember { mutableStateOf(QuestTab.HOME) }
+            var selectedTab by remember { mutableStateOf(QuestTab.DUNGEON) }
             // A composition may remain alive while the Activity is stopped.
             // Pause all clocks and release a held direction on backgrounding,
             // then flush the latest state (including uncheckpointed taps).
@@ -486,9 +485,6 @@ class MonsterQuestActivity : ComponentActivity() {
                                 color=Color(0xFFF5F5F5))
                         }
                     },
-                    bottomBar={
-                        QuestBottomNavigation(selectedTab) { selectedTab=it }
-                    }
                 ) { padding ->
                     Box(Modifier.fillMaxSize().padding(padding)) {
                         when(selectedTab) {
@@ -588,7 +584,8 @@ class MonsterQuestActivity : ComponentActivity() {
                             QuestTab.DUNGEON -> DungeonScreen(
                                 state=state,store=artworkStore,
                                 revision=artworkRevision,
-                                onState={ update(it) })
+                                onState={ update(it) },
+                                onNavigate={ selectedTab=it })
                             QuestTab.SUMMON -> QuestSummon(
                                 state=state,
                                 description=aiDescription,busy=aiBusy,
@@ -638,6 +635,12 @@ class MonsterQuestActivity : ComponentActivity() {
                                 },
                                 onRetreat={update(ChallengeRules.retreat(state))}
                             )
+                        }
+                        if(selectedTab!=QuestTab.DUNGEON) {
+                            TextButton(onClick={ selectedTab=QuestTab.DUNGEON },
+                                modifier=Modifier.align(Alignment.TopStart)) {
+                                Text("◀ 街へ",color=Color(0xFFF5F5F5))
+                            }
                         }
                     }
                 }
