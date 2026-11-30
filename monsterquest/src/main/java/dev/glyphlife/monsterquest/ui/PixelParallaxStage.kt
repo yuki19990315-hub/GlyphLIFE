@@ -82,10 +82,10 @@ private fun DrawScope.drawWeather(area:PixelBiome,frame:Int,scale:Int) {
     val surf=area==PixelBiome.COAST
     if(!snow && !ash && !rain && !surf)return
     val color=when {
-        snow->Color(0xFFC9EDF1)
-        ash->Color(0xFFE5A77A)
-        rain->Color(0xFF91BFC0)
-        else->Color(0xFFCDF7EC)
+        snow->Color(0xFFD9D9D9)
+        ash->Color(0xFF8A8A8A)
+        rain->Color(0xFFABABAB)
+        else->Color(0xFFEDEDED)
     }
     val offset=((size.width-PixelBiomeRules.CAMERA_WIDTH*scale)/2f)
         .roundToInt().coerceAtMost(0)

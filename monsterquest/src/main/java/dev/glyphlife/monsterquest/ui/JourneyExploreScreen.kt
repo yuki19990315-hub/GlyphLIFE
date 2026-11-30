@@ -37,13 +37,13 @@ import dev.glyphlife.monsterquest.model.*
 import kotlinx.coroutines.delay
 import kotlin.math.min
 
-private val RunGold=Color(0xFFF8D58E)
-private val RunCyan=Color(0xFF8BD9EE)
-private val RunInk=Color(0xFF07131D)
-private val RunPanel=Color(0xFF10283A)
-private val RunText=Color(0xFFFFF0D1)
-private val RunBrass=Color(0xFF99764A)
-private val RunRed=Color(0xFFDA6674)
+private val RunGold=Color(0xFFF5F5F5)
+private val RunCyan=Color(0xFFD71921)
+private val RunInk=Color(0xFF000000)
+private val RunPanel=Color(0xFF111111)
+private val RunText=Color(0xFFF5F5F5)
+private val RunBrass=Color(0xFF4A4A4A)
+private val RunRed=Color(0xFFD71921)
 
 private val QuestFrameShape=RoundedCornerShape(8.dp)
 
@@ -72,7 +72,7 @@ private fun StageDamageBubble(
 @Composable
 private fun QuestEmblem(label:String,modifier:Modifier=Modifier) {
     Box(modifier.size(43.dp)
-        .background(Brush.verticalGradient(listOf(Color(0xFF314355),RunInk)),
+        .background(Brush.verticalGradient(listOf(Color(0xFF1B1B1B),RunInk)),
             RoundedCornerShape(6.dp))
         .border(2.dp,RunGold,RoundedCornerShape(6.dp)),
         contentAlignment=Alignment.Center) {
@@ -91,7 +91,7 @@ private fun QuestMiniMeter(label:String,value:String,progress:Float,
         LinearProgressIndicator(progress={progress.coerceIn(0f,1f)},
             modifier=Modifier.fillMaxWidth().height(9.dp)
                 .border(1.dp,RunBrass, RoundedCornerShape(2.dp)),
-            color=fill,trackColor=Color(0xFF112032))
+            color=fill,trackColor=Color(0xFF262626))
     }
 }
 
@@ -107,14 +107,14 @@ private fun QuestBattleButton(title:String,sub:String,onClick:()->Unit,
         contentPadding=PaddingValues(horizontal=2.dp,vertical=2.dp),
         colors=ButtonDefaults.buttonColors(
             containerColor=if(highlight)Color(0xFF67412B) else Color(0xFF14364A),
-            disabledContainerColor=Color(0xFF182C37),
-            disabledContentColor=Color(0xFF84919B))) {
+            disabledContainerColor=Color(0xFF1C1C1C),
+            disabledContentColor=Color(0xFF8A8A8A))) {
         Column(horizontalAlignment=Alignment.CenterHorizontally,
             verticalArrangement=Arrangement.Center) {
-            Text(title,color=if(enabled)RunText else Color(0xFF84919B),
+            Text(title,color=if(enabled)RunText else Color(0xFF8A8A8A),
                 fontSize=if(highlight)17.sp else 14.sp,
                 fontWeight=FontWeight.Black,maxLines=1)
-            Text(sub,color=if(enabled)RunGold else Color(0xFF84919B),
+            Text(sub,color=if(enabled)RunGold else Color(0xFF8A8A8A),
                 fontSize=10.sp,maxLines=1)
         }
     }
@@ -133,7 +133,7 @@ private fun BossBarrageLayer(run:TapRun,modifier:Modifier=Modifier) {
             size=Size(12*pixel,1.7f*pixel))
         for(shot in run.bossBullets) {
             val x=size.width*BossBarrageRules.screenX(shot.targetX)
-            val warning=if(shot.airborne)Color(0xFF77DAF3)
+            val warning=if(shot.airborne)Color(0xFFD71921)
                 else Color(0xFFFF7484)
             val targetY=if(shot.airborne)size.height*.56f else floorY
             drawRect(warning.copy(alpha=.30f),
@@ -147,7 +147,7 @@ private fun BossBarrageLayer(run:TapRun,modifier:Modifier=Modifier) {
             val landingX=size.width*BossBarrageRules.screenX(shot.targetX)
             val x=size.width*.85f+(landingX-size.width*.85f)*p
             val y=size.height*(.20f+(if(shot.airborne).34f else .57f)*p)
-            val color=if(shot.airborne)Color(0xFF88DFF0)
+            val color=if(shot.airborne)Color(0xFFD71921)
                 else if(shot.style==2)Color(0xFFFF98E5)
                 else Color(0xFFFFB16A)
             val block=pixel*(if(shot.style==2)3.3f else 2.8f)
@@ -187,8 +187,8 @@ private fun JourneyHoldButton(
     val latestDirection=rememberUpdatedState(onDirection)
     val latestPress=rememberUpdatedState(onPress)
     val isHeld=held==dir
-    val top=if(dir>0)Color(0xFF315A66) else Color(0xFF273F57)
-    val bottom=if(dir>0)Color(0xFF103241) else Color(0xFF112238)
+    val top=if(dir>0)Color(0xFF2E2E2E) else Color(0xFF262626)
+    val bottom=if(dir>0)Color(0xFF101010) else Color(0xFF0A0A0A)
     Box(modifier.height(buttonHeight)
         .clip(QuestFrameShape)
         .background(Brush.verticalGradient(
@@ -360,7 +360,7 @@ fun JourneyExploreScreen(
         Row(Modifier.fillMaxWidth(),
             horizontalArrangement=Arrangement.spacedBy(5.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            Surface(color=Color(0xFF263B50),
+            Surface(color=Color(0xFF1A1A1A),
                 shape=RoundedCornerShape(5.dp),
                 border=androidx.compose.foundation.BorderStroke(1.dp,RunBrass)) {
                 Text(if(boss)"☠ BOSS · ${biome.displayName}"
@@ -369,7 +369,7 @@ fun JourneyExploreScreen(
                     color=RunGold,fontWeight=FontWeight.Bold,
                     style=MaterialTheme.typography.labelMedium)
             }
-            Surface(color=Color(0xFF19353D),
+            Surface(color=Color(0xFF1A1A1A),
                 shape=RoundedCornerShape(5.dp)) {
                 Text("${roadX*MinuteRoadRules.METERS_PER_STEP}m",
                     Modifier.padding(horizontal=8.dp,vertical=5.dp),
@@ -493,7 +493,7 @@ fun JourneyExploreScreen(
                     LinearProgressIndicator(
                         progress={run.enemyHp.toFloat()/enemy!!.maxHp.coerceAtLeast(1)},
                         color=if(rare)RunGold else RunRed,
-                        trackColor=Color(0xFF364052),
+                        trackColor=Color(0xFF2A2A2A),
                         modifier=Modifier.fillMaxWidth().height(7.dp)
                             .border(1.dp,RunBrass))
                 }
@@ -531,7 +531,7 @@ fun JourneyExploreScreen(
                 }
             }
             if(battling) {
-                Surface(color=Color(0xDB0B1932),
+                Surface(color=Color(0xDB000000),
                     shape=RoundedCornerShape(5.dp),
                     modifier=Modifier.align(Alignment.BottomCenter)
                         .padding(bottom=7.dp)
@@ -629,7 +629,7 @@ fun JourneyExploreScreen(
                 style=MaterialTheme.typography.labelMedium)
         }
         if(!battling) {
-            Surface(color=Color(0xFF182C46),
+            Surface(color=Color(0xFF160406),
                 shape=RoundedCornerShape(7.dp)) {
                 Text(run.message,
                     Modifier.fillMaxWidth().padding(10.dp),
@@ -651,7 +651,7 @@ fun JourneyExploreScreen(
             val gateAbility=FieldGateRules.gateAt(journey.gatePosition)
             if(gateAbility!=null) {
                 val passable=FieldGateRules.canPass(state,gateAbility)
-                Surface(color=Color(0xFF3A2A18),
+                Surface(color=Color(0xFF1A1A1A),
                     shape=RoundedCornerShape(8.dp)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp),
                         verticalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -683,7 +683,7 @@ fun JourneyExploreScreen(
         }
         if(run.phase==TapPhase.WALK && roadX>0 &&
             roadX%100 in 0..2) {
-            Surface(color=Color(0xFF26384D),shape=RoundedCornerShape(8.dp)) {
+            Surface(color=Color(0xFF161616),shape=RoundedCornerShape(8.dp)) {
                 Column(Modifier.fillMaxWidth().padding(10.dp),
                     verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text("◇ 旅商人の小屋  /  ${roadX*10}m",
@@ -761,7 +761,7 @@ fun JourneyExploreScreen(
                 LinearProgressIndicator(
                     progress={journey.burstGauge.toFloat()/JourneyRules.BURST_COST},
                     color=if(journey.burstGauge==JourneyRules.BURST_COST)
-                        RunGold else Color(0xFFA5A4F0),
+                        RunGold else Color(0xFFBDBDBD),
                     trackColor=Color(0xFF29364A),
                     modifier=Modifier.weight(1f).height(8.dp)
                         .border(1.dp,RunBrass))
