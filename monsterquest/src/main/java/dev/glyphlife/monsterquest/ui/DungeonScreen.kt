@@ -430,11 +430,12 @@ private fun DungeonField(
                 .border(1.dp, DLine, RoundedCornerShape(6.dp))
         ) {
             val density = LocalDensity.current
-            val vw = 11; val vh = 13
+            val vw = 8; val vh = 10
             val tilePx = with(density) {
                 minOf(maxWidth / vw.toFloat(),
                     maxHeight / vh.toFloat()).toPx()
             }
+            val tileDp = minOf(maxWidth / vw, maxHeight / vh)
             val camX = (run.px - vw / 2)
                 .coerceIn(0, DungeonRules.MAP_W - vw)
             val camY = (run.py - vh / 2)
@@ -548,8 +549,9 @@ private fun DungeonField(
                 if (e.x !in camX until camX + vw ||
                     e.y !in camY until camY + vh) continue
                 MonsterStaticSprite(e.foe,
-                    Modifier.size(40.dp).offset {
-                        IntOffset(sx(e.x).roundToInt(), sy(e.y).roundToInt())
+                    Modifier.size(tileDp * 1.3f).offset {
+                        IntOffset((sx(e.x) - tilePx * 0.15f).roundToInt(),
+                            (sy(e.y) - tilePx * 0.15f).roundToInt())
                     }, store, revision,
                     direction = dirOf(run.px - e.x, run.py - e.y))
             }
@@ -558,14 +560,16 @@ private fun DungeonField(
                 if (f.x !in camX until camX + vw ||
                     f.y !in camY until camY + vh) continue
                 MonsterStaticSprite(f.monster,
-                    Modifier.size(40.dp).offset {
-                        IntOffset(sx(f.x).roundToInt(), sy(f.y).roundToInt())
+                    Modifier.size(tileDp * 1.3f).offset {
+                        IntOffset((sx(f.x) - tilePx * 0.15f).roundToInt(),
+                            (sy(f.y) - tilePx * 0.15f).roundToInt())
                     }, store, revision,
                     direction = dirOf(run.px - f.x, run.py - f.y))
             }
             MonsterStaticSprite(playerWild,
-                Modifier.size(44.dp).offset {
-                    IntOffset(sx(run.px).roundToInt(), sy(run.py).roundToInt())
+                Modifier.size(tileDp * 1.45f).offset {
+                    IntOffset((sx(run.px) - tilePx * 0.225f).roundToInt(),
+                        (sy(run.py) - tilePx * 0.225f).roundToInt())
                 }, store, revision,
                 direction = dirOf(run.faceX, run.faceY))
             // Overlay: enemy HP bars, player ring + facing, frame corners.
@@ -638,25 +642,17 @@ private fun DungeonField(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row {
-                    StepPad("↖", 46) { onState(DungeonRules.step(state, -1, -1)) }
-                    StepPad("▲", 46) { onState(DungeonRules.step(state, 0, -1)) }
-                    StepPad("↗", 46) { onState(DungeonRules.step(state, 1, -1)) }
-                }
+                StepPad("▲") { onState(DungeonRules.step(state, 0, -1)) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepPad("◀", 46) { onState(DungeonRules.step(state, -1, 0)) }
-                    Box(Modifier.size(46.dp),
+                    StepPad("◀") { onState(DungeonRules.step(state, -1, 0)) }
+                    Box(Modifier.size(52.dp),
                         contentAlignment = Alignment.Center) {
                         Box(Modifier.size(7.dp)
                             .background(DRed, CircleShape))
                     }
-                    StepPad("▶", 46) { onState(DungeonRules.step(state, 1, 0)) }
+                    StepPad("▶") { onState(DungeonRules.step(state, 1, 0)) }
                 }
-                Row {
-                    StepPad("↙", 46) { onState(DungeonRules.step(state, -1, 1)) }
-                    StepPad("▼", 46) { onState(DungeonRules.step(state, 0, 1)) }
-                    StepPad("↘", 46) { onState(DungeonRules.step(state, 1, 1)) }
-                }
+                StepPad("▼") { onState(DungeonRules.step(state, 0, 1)) }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row {

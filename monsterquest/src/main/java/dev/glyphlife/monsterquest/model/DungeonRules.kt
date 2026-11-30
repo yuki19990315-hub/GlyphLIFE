@@ -211,6 +211,10 @@ object DungeonRules {
     private fun cheb(x0: Int, y0: Int, x1: Int, y1: Int): Int =
         max(abs(x0 - x1), abs(y0 - y1))
 
+    /** Orthogonal distance: movement and attacks are 4-direction. */
+    private fun manh(x0: Int, y0: Int, x1: Int, y1: Int): Int =
+        abs(x0 - x1) + abs(y0 - y1)
+
     fun start(state: QuestState, rng: Random = Random.Default): QuestState {
         val floor = genFloor(1, rng)
         // Party members follow the leader onto the field.
@@ -293,8 +297,8 @@ object DungeonRules {
             if (f.hp <= 0) { updated += f; continue }
             var cur = f
             val foe = run.enemies.filter { it.hp > 0 }
-                .minByOrNull { cheb(f.x, f.y, it.x, it.y) }
-                ?.takeIf { cheb(f.x, f.y, it.x, it.y) == 1 }
+                .minByOrNull { manh(f.x, f.y, it.x, it.y) }
+                ?.takeIf { manh(f.x, f.y, it.x, it.y) == 1 }
             if (foe != null) {
                 val dmg = 4 + f.monster.level
                 val hp = (foe.hp - dmg).coerceAtLeast(0)
@@ -318,8 +322,7 @@ object DungeonRules {
                     val dx = sign(anchor.first - f.x)
                     val dy = sign(anchor.second - f.y)
                     val options = listOf(
-                        dx to dy, dx to 0, 0 to dy,
-                        -dy to dx, dy to -dx
+                        dx to 0, 0 to dy, -dy to dx, dy to -dx
                     )
                     for ((ox, oy) in options) {
                         if (ox == 0 && oy == 0) continue
@@ -350,10 +353,10 @@ object DungeonRules {
             // Nearest target: leader (index -1) or a follower index.
             data class T(val idx: Int, val x: Int, val y: Int, val d: Int)
             val targets = mutableListOf(T(-1, run.px, run.py,
-                cheb(e.x, e.y, run.px, run.py)))
+                manh(e.x, e.y, run.px, run.py)))
             run.followers.forEachIndexed { i, f ->
                 if (f.hp > 0) targets += T(i, f.x, f.y,
-                    cheb(e.x, e.y, f.x, f.y))
+                    manh(e.x, e.y, f.x, f.y))
             }
             val t = targets.minByOrNull { it.d }!!
             if (t.d == 1) {
@@ -388,10 +391,10 @@ object DungeonRules {
             if (t.d <= 7 || rng.nextInt(4) == 0) {
                 val dirs = if (t.d <= 7) {
                     val dx = sign(t.x - e.x); val dy = sign(t.y - e.y)
-                    listOf(dx to dy, dx to 0, 0 to dy, -dy to dx, dy to -dx)
+                    listOf(dx to 0, 0 to dy, -dy to dx, dy to -dx)
                 } else {
-                    (-1..1).flatMap { a -> (-1..1).map { b -> a to b } }
-                        .filter { it != (0 to 0) }.shuffled(rng)
+                    listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+                        .shuffled(rng)
                 }
                 for ((ox, oy) in dirs) {
                     if (ox == 0 && oy == 0) continue
@@ -443,6 +446,7 @@ object DungeonRules {
         rng: Random = Random.Default): QuestState {
         val run = state.dungeonRun
         if (!run.active || (dx == 0 && dy == 0)) return state
+        if (dx != 0 && dy != 0) return state // 4-direction movement only
         val prev = run.px to run.py
         val faced = run.copy(faceX = dx, faceY = dy)
         val tx = run.px + dx; val ty = run.py + dy

@@ -119,18 +119,29 @@ class DungeonRulesTest {
         assertEquals(1, forged.attackUpgrade)
     }
 
-    @Test fun diagonalStepMovesDiagonally() {
+    @Test fun diagonalStepIsIgnoredInFourDirectionMode() {
+        val s = started()
+        val after = DungeonRules.step(s, 1, 1, Random(1))
+        assertEquals(s.dungeonRun.px, after.dungeonRun.px)
+        assertEquals(s.dungeonRun.py, after.dungeonRun.py)
+    }
+
+    @Test fun diagonalEnemyCannotAttack() {
         var s = started()
         val run = s.dungeonRun
-        val dir = listOf(1 to 1, 1 to -1, -1 to 1, -1 to -1).firstOrNull {
-            DungeonRules.walkable(run, run.px + it.first, run.py + it.second) &&
-                run.enemies.none { e ->
-                    e.x == run.px + it.first && e.y == run.py + it.second
-                } && run.grid[run.py + it.second][run.px + it.first] != '>'
-        } ?: return
-        s = DungeonRules.step(s, dir.first, dir.second, Random(1))
-        assertEquals(run.px + dir.first, s.dungeonRun.px)
-        assertEquals(run.py + dir.second, s.dungeonRun.py)
+        val foe = WildMonster("e1", "ネコ", "草", 30, 5)
+        s = s.copy(
+            dungeonRun = run.copy(
+                enemies = listOf(
+                    DungeonEnemy(foe, 30, run.px + 1, run.py + 1)),
+                followers = emptyList()
+            )
+        )
+        val hpBefore = s.dungeonRun.hp
+        s = DungeonRules.waitTurn(s, Random(0))
+        // The diagonally adjacent enemy must close in orthogonally
+        // instead of hitting through the corner.
+        assertEquals(hpBefore, s.dungeonRun.hp)
     }
 
     @Test fun recruitOnDefeatJoinsParty() {
