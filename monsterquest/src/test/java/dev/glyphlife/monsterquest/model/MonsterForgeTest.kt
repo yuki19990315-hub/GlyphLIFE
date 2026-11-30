@@ -1,9 +1,9 @@
 package dev.glyphlife.monsterquest.model
 
 import dev.glyphlife.monsterquest.pixel.MonsterDesign
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class MonsterForgeTest {
     private fun forged(def: SpeciesDef) = WildMonster(
@@ -16,7 +16,7 @@ class MonsterForgeTest {
         for (def in SpeciesCatalog.all) {
             val s = MonsterDesign.sprite(forged(def))
             val opaque = s.pixels().count { (it ushr 24) != 0 }
-            assertTrue(opaque > 300, def.name + " too empty: " + opaque)
+            assertTrue(def.name + " too empty: " + opaque, opaque > 300)
         }
     }
 
@@ -40,8 +40,8 @@ class MonsterForgeTest {
             if (diff > 200) distinctPairs++
         }
         // At least 90% of species pairs must differ substantially.
-        assertTrue(distinctPairs * 10 >= pairs * 9,
-            "distinct " + distinctPairs + "/" + pairs)
+        assertTrue("distinct " + distinctPairs + "/" + pairs,
+            distinctPairs * 10 >= pairs * 9)
         assertEquals(50, sprites.size)
     }
 }
