@@ -37,7 +37,7 @@ object SpeciesCatalog {
         SpeciesDef("フクロウ", "闇", MonsterBodyType.AVIAN, 0, 2),
         SpeciesDef("カラス", "闇", MonsterBodyType.AVIAN, 0, 3),
         SpeciesDef("ワシ", "雷", MonsterBodyType.AVIAN, 3, 3),
-        SpeciesDef("ヘビ", "草", MonsterBodyType.DRAGON, 0, 3),
+        SpeciesDef("ヘビ", "草", MonsterBodyType.SERPENT, 0, 3),
         SpeciesDef("カエル", "水", MonsterBodyType.SPIRIT, -2, 1),
         // ---- insects & small creatures (6)
         SpeciesDef("チョウ", "草", MonsterBodyType.INSECTOID, -4, 1),

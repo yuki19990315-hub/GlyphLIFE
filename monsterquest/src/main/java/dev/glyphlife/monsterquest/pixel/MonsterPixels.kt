@@ -104,6 +104,9 @@ object MonsterDesign {
         FeaturedPixelArt.find(wild)?.let { return MonsterArmor.compose(it, wild) }
         // All playable/encountered generic species now use actual sprite art from
         // the approved ten-line evolution sheet, not shared ellipse geometry.
+        if(wild.designSeed=="forge-v1") {
+            return GbaMonsterArtStandard.canonical(MonsterForge.generate(wild))
+        }
         if(wild.species.isNotBlank() && wild.designSeed!="legacy-procedural") {
             return GbaMonsterArtStandard.canonical(
                 MonsterArmor.compose(CuratedMonsterArt.find(wild),wild))

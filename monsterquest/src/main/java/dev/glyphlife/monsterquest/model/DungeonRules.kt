@@ -100,7 +100,8 @@ object DungeonRules {
             maxHp = (30 + depth * 7 + def.hpMod).coerceAtLeast(8),
             attack = (5 + depth + def.atkMod + rng.nextInt(0, 3))
                 .coerceAtLeast(1),
-            bodyType = def.body.name
+            bodyType = def.body.name,
+            designSeed = "forge-v1"
         )
     }
 
