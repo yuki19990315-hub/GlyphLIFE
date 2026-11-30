@@ -40,9 +40,7 @@ import dev.glyphlife.monsterquest.ui.CaptureLab
 import dev.glyphlife.monsterquest.ui.QuestTab
 import dev.glyphlife.monsterquest.ui.QuestBottomNavigation
 import dev.glyphlife.monsterquest.ui.QuestHome
-import dev.glyphlife.monsterquest.ui.JourneyExploreScreen
 import dev.glyphlife.monsterquest.ui.DungeonScreen
-import dev.glyphlife.monsterquest.ui.TapExplorationScreen
 import dev.glyphlife.monsterquest.ui.QuestSummon
 import dev.glyphlife.monsterquest.ui.QuestFuture
 import dev.glyphlife.monsterquest.ui.MonsterDesignerPanel
@@ -93,8 +91,6 @@ class MonsterQuestActivity : ComponentActivity() {
                 })
             }
             var selectedTab by remember { mutableStateOf(QuestTab.HOME) }
-            var journeyHeld by remember { mutableIntStateOf(0) }
-            LaunchedEffect(selectedTab) { journeyHeld=0 }
             // A composition may remain alive while the Activity is stopped.
             // Pause all clocks and release a held direction on backgrounding,
             // then flush the latest state (including uncheckpointed taps).
@@ -109,7 +105,6 @@ class MonsterQuestActivity : ComponentActivity() {
                         Lifecycle.Event.ON_START -> gameVisible=true
                         Lifecycle.Event.ON_STOP -> {
                             gameVisible=false
-                            journeyHeld=0
                             // Read the MutableState delegate directly: a
                             // final 100ms tick may not have recomposed yet.
                             storage.save(state,synchronous=true)
@@ -439,61 +434,6 @@ class MonsterQuestActivity : ComponentActivity() {
                 }.onFailure { notify("ペットデータを取り込めません：${it.message}") }
             }
 
-            // Battle time advances independently from taps. Pausing Explore
-            // pauses the clock; one 100-ms tick can trigger at most one strike.
-            LaunchedEffect(selectedTab,state.tapRun.phase,state.tapRun.enemy?.id,
-                gameVisible) {
-                if(gameVisible && selectedTab==QuestTab.EXPLORE &&
-                    state.journey.classic &&
-                    state.tapRun.phase in listOf(TapPhase.FIGHT,TapPhase.BOSS)) {
-                    while(true) {
-                        kotlinx.coroutines.delay(100L)
-                        val before=state
-                        val next=TapAdventure.tick(before,100)
-                        if(next!=before) {
-                            state=next.copy(inBattle=next.tapRun.phase in
-                                listOf(TapPhase.FIGHT,TapPhase.BOSS))
-                            // Persist hits and important changes, not every frame.
-                            if(next.playerHp!=before.playerHp ||
-                                next.tapRun.phase!=before.tapRun.phase)
-                                storage.save(state)
-                        }
-                    }
-                }
-            }
-
-            // One single 100ms loop owns both arcade movement and enemy
-            // retaliation; never run a second legacy combat timer alongside it.
-            LaunchedEffect(selectedTab,state.journey.classic,gameVisible) {
-                if(gameVisible && selectedTab==QuestTab.EXPLORE &&
-                    !state.journey.classic) {
-                    var checkpoint=0
-                    while(true) {
-                        kotlinx.coroutines.delay(100L)
-                        val before=state
-                        val next=MinuteRoadRules.tick(before,journeyHeld,100)
-                        if(next!=before) {
-                            val saved=next.copy(inBattle=
-                                next.tapRun.phase in listOf(TapPhase.FIGHT,TapPhase.BOSS) ||
-                                    ChallengeRules.active(next))
-                            state=saved
-                            checkpoint+=100
-                            if(checkpoint>=900 ||
-                                next.playerHp!=before.playerHp ||
-                                next.tapRun.phase!=before.tapRun.phase ||
-                                next.tapRun.floor!=before.tapRun.floor ||
-                                next.captureOrbs!=before.captureOrbs ||
-                                next.summonStones!=before.summonStones ||
-                                next.captures.size!=before.captures.size ||
-                                next.defeated!=before.defeated) {
-                                storage.save(saved)
-                                checkpoint=0
-                            }
-                        }
-                    }
-                }
-            }
-
             // Challenge battles have their own HP and enemy clock.
             // Only the visible challenge screen advances time; backgrounding
             // or switching tabs pauses both modes without catch-up damage.
@@ -540,12 +480,10 @@ class MonsterQuestActivity : ComponentActivity() {
             ) {
                 Scaffold(
                     topBar={
-                        if(selectedTab!=QuestTab.EXPLORE) {
-                            Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
-                                Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
-                                    style=MaterialTheme.typography.titleMedium,
-                                    color=Color(0xFFF5F5F5))
-                            }
+                        Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
+                            Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
+                                style=MaterialTheme.typography.titleMedium,
+                                color=Color(0xFFF5F5F5))
                         }
                     },
                     bottomBar={
@@ -646,100 +584,6 @@ class MonsterQuestActivity : ComponentActivity() {
                                         }.onFailure { notify("合成失敗："+it.message) }
                                     }
                                 )
-                            }
-                            QuestTab.EXPLORE -> if(!state.journey.classic) {
-                                JourneyExploreScreen(
-                                    state=state,store=artworkStore,
-                                    revision=artworkRevision,
-                                    heldDirection=journeyHeld,
-                                    onDirection={journeyHeld=it},
-                                    onPress={ direction ->
-                                        if(!ChallengeRules.active(state)) {
-                                            val next=if(direction>0)
-                                                MinuteRoadRules.pressRight(state)
-                                            else MinuteRoadRules.pressLeft(state)
-                                            if(next!=state)update(next)
-                                        }
-                                    },
-                                    onAttack={
-                                        if(!ChallengeRules.active(state)) {
-                                            val next=MinuteRoadRules.pressRight(state)
-                                            if(next!=state)update(next)
-                                        }
-                                    },
-                                    onCapture={
-                                        update(MinuteRoadRules.capture(state))
-                                    },
-                                    onHeal={update(JourneyRules.heal(state))},
-                                    onSkill={owner,bonus->
-                                        update(MinuteRoadRules.skill(state,owner,bonus))
-                                    },
-                                    onBranch={route->
-                                        update(JourneyRules.chooseBranch(state,route))
-                                    },
-                                    onShrine={choice->
-                                        update(JourneyRules.chooseShrine(state,choice))
-                                    },
-                                    onGate={clear->
-                                        update(FieldGateRules.resolve(state,clear))
-                                    },
-                                    onBurst={
-                                        update(MinuteRoadRules.burst(state))
-                                    },
-                                    onAutoCapture={
-                                        update(JourneyRules.toggleAutoCapture(state))
-                                    },
-                                    onAllocateStat={stat->
-                                        update(MinuteRoadRules.allocate(state,stat))
-                                    },
-                                    onBuySupply={kind->
-                                        if(!ChallengeRules.active(state))
-                                            update(GrowthRules.buySupply(state,kind))
-                                    },
-                                    onClassic={
-                                        journeyHeld=0
-                                        update(state.copy(journey=
-                                            state.journey.copy(classic=true,repeatMs=0)))
-                                    }
-                                )
-                            } else Column(Modifier.fillMaxSize()) {
-                                TextButton(onClick={
-                                    journeyHeld=0
-                                    update(state.copy(journey=
-                                        state.journey.copy(classic=false,repeatMs=0)))
-                                },modifier=Modifier.fillMaxWidth()) {
-                                    Text("◀ 連続探索に戻る")
-                                }
-                                Box(Modifier.weight(1f)) {
-                                    TapExplorationScreen(
-                                        state=state,store=artworkStore,
-                                        revision=artworkRevision,
-                                        onTap={
-                                            if(!aiBusy && !ChallengeRules.active(state))
-                                                update(TapAdventure.tap(state))
-                                        },
-                                        onUseSkill={owner,bonus->
-                                            if(!ChallengeRules.active(state))
-                                                update(TapAdventure.useSkill(state,owner,bonus=bonus))
-                                        },
-                                        onDodge={side->
-                                            if(!ChallengeRules.active(state))
-                                                update(TapAdventure.dodge(state,side))
-                                        },
-                                        onCapture={
-                                            if(!ChallengeRules.active(state))
-                                                update(TapAdventure.capture(state))
-                                        },
-                                        onHeal={
-                                            if(!ChallengeRules.active(state))
-                                                update(TapAdventure.heal(state))
-                                        },
-                                        onBranch={route->
-                                            if(!ChallengeRules.active(state))
-                                                update(TapAdventure.branch(state,route))
-                                        }
-                                    )
-                                }
                             }
                             QuestTab.DUNGEON -> DungeonScreen(
                                 state=state,store=artworkStore,
