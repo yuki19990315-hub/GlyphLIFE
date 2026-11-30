@@ -10,68 +10,96 @@ class ActionFieldRulesTest {
     private fun started(): QuestState =
         ActionFieldRules.start(QuestState(), Random(3))
 
-    @Test fun startSpawnsEnemyAtFullHp() {
+    @Test fun startSpawnsTwoEnemiesAtFullHp() {
         val s = started()
         assertTrue(s.actionRun.started)
-        assertEquals(s.actionRun.enemy!!.maxHp, s.actionRun.enemyHp)
+        assertEquals(2, s.actionRun.enemies.size)
+        assertTrue(s.actionRun.enemies.all { it.hp == it.foe.maxHp })
     }
 
-    @Test fun tickMovesPlayerAndAppliesGravity() {
+    @Test fun tickMovesPlayerOnMap() {
         var s = started()
-        repeat(10) { s = ActionFieldRules.tick(s, 1, 50) }
-        assertTrue(s.actionRun.x > 3f)
-        assertEquals(ActionFieldRules.FLOOR, s.actionRun.y, 0.001f)
-        assertTrue(s.actionRun.grounded)
+        val x0 = s.actionRun.x
+        repeat(10) { s = ActionFieldRules.tick(s, -1, 0, 50) }
+        assertTrue(s.actionRun.x < x0)
     }
 
-    @Test fun jumpLeavesGroundThenLands() {
-        var s = ActionFieldRules.jump(started())
-        s = ActionFieldRules.tick(s, 0, 50)
-        assertTrue(s.actionRun.y < ActionFieldRules.FLOOR)
-        repeat(30) { s = ActionFieldRules.tick(s, 0, 50) }
-        assertEquals(ActionFieldRules.FLOOR, s.actionRun.y, 0.001f)
-        assertTrue(s.actionRun.grounded)
-    }
-
-    @Test fun wallBlocksMovementUntilBroken() {
+    @Test fun rockRowBlocksWithoutSmash() {
         var s = started().let {
-            it.copy(actionRun = it.actionRun.copy(x = 24f))
+            it.copy(actionRun = it.actionRun.copy(x = 3f, y = 9.2f))
         }
-        repeat(20) { s = ActionFieldRules.tick(s, 1, 50) }
-        assertTrue(s.actionRun.x <= ActionFieldRules.WALL_X - 0.4f + 0.01f)
-        assertFalse(s.actionRun.wallBroken)
+        repeat(20) { s = ActionFieldRules.tick(s, 0, -1, 50) }
+        assertTrue(s.actionRun.y >= ActionFieldRules.ROCK_ROW_Y + 0.9f)
+        assertFalse(s.actionRun.rockBroken)
     }
 
-    @Test fun attackDamagesEnemyInRange() {
+    @Test fun riverBlocksWithoutSwimExceptBridge() {
         var s = started().let {
-            it.copy(actionRun = it.actionRun.copy(x = 14f, enemyX = 15f))
+            it.copy(actionRun = it.actionRun.copy(x = 3f, y = 5.2f))
         }
-        val before = s.actionRun.enemyHp
+        repeat(20) { s = ActionFieldRules.tick(s, 0, -1, 50) }
+        assertTrue(s.actionRun.y >= ActionFieldRules.RIVER_Y + 0.9f)
+        // The bridge at x 9..11 is walkable.
+        var b = started().let {
+            it.copy(actionRun = it.actionRun.copy(x = 10f, y = 5.2f))
+        }
+        repeat(20) { b = ActionFieldRules.tick(b, 0, -1, 50) }
+        assertTrue(b.actionRun.y < ActionFieldRules.RIVER_Y)
+    }
+
+    @Test fun attackDamagesNearestEnemy() {
+        var s = started()
+        val foe = s.actionRun.enemies[0]
+        s = s.copy(
+            actionRun = s.actionRun.copy(
+                x = foe.x, y = foe.y + 1f, faceX = 0f, faceY = -1f
+            )
+        )
+        val before = s.actionRun.enemies[0].hp
         s = ActionFieldRules.attack(s)
         assertEquals(before - ActionFieldRules.playerAttack(s),
-            s.actionRun.enemyHp)
+            s.actionRun.enemies[0].hp)
     }
 
     @Test fun captureRequiresWeakenedEnemy() {
         val s = started()
         assertEquals(0, ActionFieldRules.captureChance(s))
+        val foe = s.actionRun.enemies[0]
         val weak = s.copy(
             actionRun = s.actionRun.copy(
-                enemyHp = (s.actionRun.enemy!!.maxHp * 0.3f).toInt()
+                x = foe.x, y = foe.y + 1f,
+                enemies = s.actionRun.enemies.mapIndexed { i, e ->
+                    if (i == 0) e.copy(
+                        hp = (e.foe.maxHp * 0.3f).toInt()
+                    ) else e
+                }
             )
         )
         assertTrue(ActionFieldRules.captureChance(weak) > 0)
-        val caught = ActionFieldRules.capture(weak, Random(0))
-        // Either success (member added) or failure (orb spent) is valid;
-        // in both cases exactly one orb is consumed.
-        assertEquals(weak.captureOrbs - 1, caught.captureOrbs)
+        val after = ActionFieldRules.capture(weak, Random(0))
+        assertEquals(weak.captureOrbs - 1, after.captureOrbs)
     }
 
     @Test fun contactWithEnemyHurtsPlayer() {
-        var s = started().let {
-            it.copy(actionRun = it.actionRun.copy(x = 15f, enemyX = 15.2f))
-        }
-        s = ActionFieldRules.tick(s, 0, 50)
+        var s = started()
+        val foe = s.actionRun.enemies[0]
+        s = s.copy(
+            actionRun = s.actionRun.copy(x = foe.x, y = foe.y)
+        )
+        s = ActionFieldRules.tick(s, 0, 0, 50)
         assertTrue(s.actionRun.hp < ActionFieldRules.MAX_HP)
+    }
+
+    @Test fun goalClearsWhenReachingShrine() {
+        var s = started().let {
+            it.copy(
+                actionRun = it.actionRun.copy(
+                    x = ActionFieldRules.GOAL_X, y = 1.2f,
+                    rockBroken = true
+                )
+            )
+        }
+        s = ActionFieldRules.tick(s, 0, -1, 50)
+        assertTrue(s.actionRun.cleared)
     }
 }
