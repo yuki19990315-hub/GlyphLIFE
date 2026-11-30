@@ -41,6 +41,7 @@ import dev.glyphlife.monsterquest.ui.QuestTab
 import dev.glyphlife.monsterquest.ui.QuestBottomNavigation
 import dev.glyphlife.monsterquest.ui.QuestHome
 import dev.glyphlife.monsterquest.ui.JourneyExploreScreen
+import dev.glyphlife.monsterquest.ui.ActionFieldScreen
 import dev.glyphlife.monsterquest.ui.TapExplorationScreen
 import dev.glyphlife.monsterquest.ui.QuestSummon
 import dev.glyphlife.monsterquest.ui.QuestFuture
@@ -740,6 +741,10 @@ class MonsterQuestActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                            QuestTab.ACTION -> ActionFieldScreen(
+                                state=state,store=artworkStore,
+                                revision=artworkRevision,
+                                onState={ update(it) })
                             QuestTab.SUMMON -> QuestSummon(
                                 state=state,
                                 description=aiDescription,busy=aiBusy,
