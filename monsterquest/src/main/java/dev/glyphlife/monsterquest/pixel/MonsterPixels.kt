@@ -105,6 +105,11 @@ object MonsterDesign {
         // All playable/encountered generic species now use actual sprite art from
         // the approved ten-line evolution sheet, not shared ellipse geometry.
         if(wild.designSeed=="forge-v1") {
+            // Hand-drawn pixel maps first; the procedural forge is
+            // the fallback for anything not yet drawn.
+            if (HandArt.has(wild.species)) {
+                return GbaMonsterArtStandard.canonical(HandArt.render(wild))
+            }
             return GbaMonsterArtStandard.canonical(MonsterForge.generate(wild))
         }
         if(wild.species.isNotBlank() && wild.designSeed!="legacy-procedural") {
