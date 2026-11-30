@@ -42,7 +42,7 @@ private val RunCyan=Color(0xFFD71921)
 private val RunInk=Color(0xFF000000)
 private val RunPanel=Color(0xFF111111)
 private val RunText=Color(0xFFF5F5F5)
-private val RunBrass=Color(0xFF4A4A4A)
+private val RunBrass=Color(0xFF7A7A7A)
 private val RunRed=Color(0xFFD71921)
 
 private val QuestFrameShape=RoundedCornerShape(8.dp)

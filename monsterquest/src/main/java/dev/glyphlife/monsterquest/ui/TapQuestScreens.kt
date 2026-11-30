@@ -118,7 +118,7 @@ fun QuestHome(
                     .padding(horizontal=10.dp,vertical=5.dp),
                 horizontalAlignment=Alignment.CenterHorizontally
             ) {
-                Text("GLYPH LIFE",color=Color(0xFFB2E6F6),
+                Text("GLYPH LIFE",color=Color(0xFFEDEDED),
                     style=MaterialTheme.typography.labelMedium)
                 Text("MONSTER QUEST",color=Gold,
                     fontWeight=FontWeight.Black,
@@ -161,7 +161,7 @@ fun QuestHome(
                             if(currentPanel==id)2.dp else 1.dp,
                             if(currentPanel==id)Gold else Color(0xFF526B91)),
                         colors=ButtonDefaults.outlinedButtonColors(
-                            containerColor=if(currentPanel==id)Color(0xFF344569)
+                            containerColor=if(currentPanel==id)Color(0xFF1C1C1C)
                                 else Color(0xFF1A2945))
                     ) {
                         Column(horizontalAlignment=Alignment.CenterHorizontally,
@@ -219,8 +219,8 @@ fun QuestHome(
                         Card(Modifier.fillMaxWidth()
                             .clickable{onSelectParty(monster.id)},
                             colors=CardDefaults.cardColors(
-                                containerColor=if(selected)Color(0xFF253E58)
-                                else Color(0xFF1A2944))) {
+                                containerColor=if(selected)Color(0xFF141414)
+                                else Color(0xFF101010))) {
                             Row(Modifier.fillMaxWidth().padding(9.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 MonsterArtworkView(monster,store,revision,
@@ -274,7 +274,7 @@ fun QuestHome(
                     if(state.captures.isEmpty())Text("まず探索・召喚で仲間を獲得しよう。")
                     state.captures.forEach { monster ->
                         Card(Modifier.fillMaxWidth(),
-                            colors=CardDefaults.cardColors(containerColor=Color(0xFF192944))) {
+                            colors=CardDefaults.cardColors(containerColor=Color(0xFF101010))) {
                             Row(Modifier.padding(9.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 MonsterArtworkView(monster,store,revision,Modifier.size(76.dp))
@@ -353,7 +353,7 @@ fun QuestHome(
                         group.forEach { monster ->
                             Card(Modifier.weight(1f),
                                 colors=CardDefaults.cardColors(
-                                    containerColor=Color(0xFF19243D))) {
+                                    containerColor=Color(0xFF0D0D0D))) {
                                 Column(Modifier.fillMaxWidth().padding(5.dp),
                                     horizontalAlignment=Alignment.CenterHorizontally) {
                                     MonsterArtworkView(monster,store,revision,
@@ -417,7 +417,7 @@ fun QuestHome(
                             state.companionXp.toFloat()/
                                 GrowthRules.xpNeeded(state.companion.level).coerceAtLeast(1)
                         },
-                        modifier=Modifier.fillMaxWidth(),color=Color(0xFF79D5EA))
+                        modifier=Modifier.fillMaxWidth(),color=Color(0xFFB8B8B8))
                 SectionTitle("恒久強化・ショップ")
                 Text("所持金 "+state.tapRun.gold+"G。全滅しても修練効果と所持金は維持されます。",
                     color=Gold,style=MaterialTheme.typography.bodyMedium)
@@ -456,7 +456,7 @@ fun QuestHome(
                     val claimed=goal.id in state.achievementsClaimed
                     val ready=goal.ready(state)
                     Card(Modifier.fillMaxWidth(),
-                        colors=CardDefaults.cardColors(containerColor=Color(0xFF1A2944))) {
+                        colors=CardDefaults.cardColors(containerColor=Color(0xFF101010))) {
                         Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),
                             verticalAlignment=Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -823,9 +823,9 @@ fun TapExplorationScreen(
         Box(Modifier.fillMaxWidth()
             .border(
                 1.dp,Color(0xFF4E638A),RoundedCornerShape(7.dp))
-            .background(Color(0xFF182541),RoundedCornerShape(7.dp))
+            .background(Color(0xFF0F0F0F),RoundedCornerShape(7.dp))
             .padding(horizontal=12.dp,vertical=9.dp)) {
-            Text(run.message,color=Color(0xFFF6E8CB),
+            Text(run.message,color=Color(0xFFF5F5F5),
                 style=MaterialTheme.typography.bodyMedium,
                 maxLines=2)
         }
@@ -846,7 +846,7 @@ fun TapExplorationScreen(
                     modifier=Modifier.fillMaxWidth().height(52.dp),
                     onClick={onBranch(index)},
                     enabled=!ChallengeRules.active(state),
-                    colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF283659))
+                    colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF161616))
                 ) { Text(title,color=Color.White) }
             }
         } else {
@@ -856,7 +856,7 @@ fun TapExplorationScreen(
                 modifier=Modifier.fillMaxWidth().height(68.dp),
                 shape=RoundedCornerShape(14.dp),
                 colors=ButtonDefaults.buttonColors(
-                    containerColor=Color(0xFFBA883A),
+                    containerColor=Color(0xFFD71921),
                     contentColor=Color(0xFF11182B))
             ) {
                 Text(
@@ -968,7 +968,7 @@ fun QuestSummon(
             color=Gold,fontWeight=FontWeight.Bold)
         Box(Modifier.fillMaxWidth().height(228.dp)
             .border(2.dp,Color(0xFFAA8EDB),RoundedCornerShape(10.dp))
-            .background(Color(0xFF181733),RoundedCornerShape(10.dp))) {
+            .background(Color(0xFF0C0C0C),RoundedCornerShape(10.dp))) {
             SummonPortalScene(Modifier.fillMaxSize().padding(4.dp))
             Text("◆ 召喚結晶 ×"+state.summonStones,
                 modifier=Modifier.align(Alignment.TopCenter).padding(top=12.dp)
