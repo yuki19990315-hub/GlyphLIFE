@@ -34,8 +34,6 @@ data class DungeonRun(
     val faceX: Int = 0,
     val faceY: Int = 1,
     val hp: Int = DungeonRules.MAX_HP,
-    val belly: Int = DungeonRules.MAX_BELLY,
-    val turnCount: Int = 0,
     val attackBonus: Int = 0,
     val enemies: List<DungeonEnemy> = emptyList(),
     val followers: List<DungeonFollower> = emptyList(),
@@ -47,7 +45,6 @@ data class DungeonRun(
 
 object DungeonRules {
     const val MAX_HP = 100
-    const val MAX_BELLY = 100
     const val BAG_CAP = 12
     const val STORAGE_CAP = 40
     const val MAP_W = 19
@@ -91,14 +88,19 @@ object DungeonRules {
         Triple("ライゼル", "雷", MonsterBodyType.BEAST)
     )
 
+    /** Armour that heals 1 HP per tile walked. */
+    const val HEAL_BOOTS_ID = "step_heal_boots"
+
     private fun makeFoe(rng: Random, depth: Int): WildMonster {
-        val form = forms[rng.nextInt(forms.size)]
+        val def = SpeciesCatalog.random(rng)
         return WildMonster(
-            id = UUID.randomUUID().toString(), species = form.first,
-            element = form.second, bodyType = form.third.name,
-            maxHp = 30 + depth * 7, attack = 5 + depth, stage = 1,
-            originKind = MonsterOrigin.WILD,
-            description = "ダンジョンの野生モンスター"
+            id = "dun" + rng.nextInt(1_000_000_000).toString(),
+            species = def.name,
+            element = def.element,
+            maxHp = (30 + depth * 7 + def.hpMod).coerceAtLeast(8),
+            attack = (5 + depth + def.atkMod + rng.nextInt(0, 3))
+                .coerceAtLeast(1),
+            bodyType = def.body.name
         )
     }
 
@@ -338,25 +340,6 @@ object DungeonRules {
         return next
     }
 
-    private fun bellyTick(state: QuestState): QuestState {
-        var run = state.dungeonRun
-        val turns = run.turnCount + 1
-        run = run.copy(turnCount = turns)
-        if (turns % 2 == 0 && run.belly > 0)
-            run = run.copy(belly = run.belly - 1)
-        if (run.belly <= 0) {
-            val hp = (run.hp - 1).coerceAtLeast(0)
-            run = say(run.copy(hp = hp), "おなかが空っぽでHPが減った…")
-            if (hp <= 0) {
-                return state.copy(
-                    dungeonRun = say(run.copy(active = false),
-                        "力尽きた… 街に戻った")
-                )
-            }
-        }
-        return state.copy(dungeonRun = run)
-    }
-
     private fun enemiesAct(state: QuestState, runIn: DungeonRun,
         rng: Random): QuestState {
         var run = runIn
@@ -431,13 +414,11 @@ object DungeonRules {
         return state.copy(dungeonRun = run.copy(enemies = moved))
     }
 
-    /** followers -> hunger -> enemies, once per player action. */
+    /** followers -> enemies, once per player action. */
     private fun endTurn(state: QuestState, rng: Random,
         leaderPrev: Pair<Int, Int>): QuestState {
         if (!state.dungeonRun.active) return state
         var next = followersAct(state, state.dungeonRun, rng, leaderPrev)
-        if (!next.dungeonRun.active) return next
-        next = bellyTick(next)
         if (!next.dungeonRun.active) return next
         return enemiesAct(next, next.dungeonRun, rng)
     }
@@ -471,6 +452,9 @@ object DungeonRules {
         if (!walkable(faced, tx, ty))
             return state.copy(dungeonRun = say(faced, "壁がある"))
         var moved = faced.copy(px = tx, py = ty)
+        if (state.roadArmor == HEAL_BOOTS_ID &&
+            moved.hp in 1 until MAX_HP)
+            moved = moved.copy(hp = moved.hp + 1)
         var next = state.copy(dungeonRun = moved)
         // Traps trigger under the leader's feet.
         val trap = moved.traps.firstOrNull { it.x == tx && it.y == ty }
@@ -576,8 +560,8 @@ object DungeonRules {
                 val fed = base.copy(
                     dungeonRun = say(
                         run.copy(
-                            belly = (run.belly + 50).coerceAtMost(MAX_BELLY)),
-                        "リンゴを食べた！ おなか+50")
+                            hp = (run.hp + 25).coerceAtMost(MAX_HP)),
+                        "リンゴを食べた！ HP+25")
                 )
                 endTurn(fed, rng, run.px to run.py)
             }

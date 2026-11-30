@@ -147,19 +147,41 @@ class DungeonRulesTest {
         assertTrue(boss.captures.isEmpty())
     }
 
-    @Test fun bellyDrainsAndAppleRestores() {
+    @Test fun appleHealsHp() {
         var s = started()
         s = s.copy(
-            dungeonRun = s.dungeonRun.copy(enemies = emptyList()),
+            dungeonRun = s.dungeonRun.copy(
+                enemies = emptyList(), hp = 40),
             bagItems = listOf("APPLE")
         )
-        s = DungeonRules.waitTurn(s, Random(0))
-        s = DungeonRules.waitTurn(s, Random(0))
-        assertEquals(99, s.dungeonRun.belly)
-        s = s.copy(dungeonRun = s.dungeonRun.copy(belly = 40))
         s = DungeonRules.useItem(s, "APPLE", Random(0))
-        assertEquals(90, s.dungeonRun.belly)
+        assertEquals(65, s.dungeonRun.hp)
         assertTrue(s.bagItems.isEmpty())
+    }
+
+    @Test fun healBootsRestoreOneHpPerStep() {
+        var s = started()
+        val run = s.dungeonRun
+        val dir = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1).firstOrNull {
+            DungeonRules.walkable(run, run.px + it.first, run.py + it.second) &&
+                run.grid[run.py + it.second][run.px + it.first] != '>'
+        } ?: return
+        s = s.copy(
+            roadArmor = DungeonRules.HEAL_BOOTS_ID,
+            dungeonRun = run.copy(enemies = emptyList(), hp = 50)
+        )
+        s = DungeonRules.step(s, dir.first, dir.second, Random(0))
+        assertEquals(51, s.dungeonRun.hp)
+    }
+
+    @Test fun speciesCatalogHasFiftyUniqueSpecies() {
+        assertEquals(50, SpeciesCatalog.all.size)
+        assertEquals(50, SpeciesCatalog.all.map { it.name }.toSet().size)
+        val s = started()
+        val names = SpeciesCatalog.all.map { it.name }.toSet()
+        assertTrue(s.dungeonRun.enemies.all {
+            it.foe.species.removePrefix("ボス") in names
+        })
     }
 
     @Test fun partyMembersFollowIntoDungeon() {

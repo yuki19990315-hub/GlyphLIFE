@@ -421,19 +421,6 @@ private fun DungeonField(
                     DungeonRules.BAG_CAP, dot = 1.9.dp, color = DMuted)
             }
         }
-        Spacer(Modifier.height(5.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("おなか", color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.width(8.dp))
-            SegmentedBar(
-                run.belly / DungeonRules.MAX_BELLY.toFloat(),
-                modifier = Modifier.weight(1f), segments = 10,
-                fill = if (run.belly <= 20) DRed else Color(0xFFB8B8B8),
-                height = 6.dp)
-            Spacer(Modifier.width(8.dp))
-            DotText(run.belly.toString(), dot = 1.6.dp, color = DMuted)
-        }
         Spacer(Modifier.height(8.dp))
 
         BoxWithConstraints(
@@ -745,7 +732,7 @@ private fun BagPanel(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("リンゴ：おなか+50 / 回復薬：HP+50 / " +
+            Text("リンゴ：HP+25 / 回復薬：HP+50 / " +
                 "ちからのタネ：冒険中 攻撃+3 / 帰還のオーブ：街へ戻る",
                 color = DMuted, style = MaterialTheme.typography.labelSmall)
         }
