@@ -15,9 +15,21 @@ android {
         versionName = "5.8.1"
     }
     buildFeatures { compose = true }
+    // One fixed debug key for every CI build so users can update in
+    // place (a fresh runner-generated debug key changes the signature
+    // each build and forces an uninstall, wiping save data).
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     defaultConfig { manifestPlaceholders["monsterQuestLabel"] = "Monster Quest" }
     buildTypes {
         getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
             // A fresh install side by side with the user's original debug
             // APK. Preserve the original applicationId on regular builds.
             if (providers.gradleProperty("monsterquestQaInstall").orNull == "true") {

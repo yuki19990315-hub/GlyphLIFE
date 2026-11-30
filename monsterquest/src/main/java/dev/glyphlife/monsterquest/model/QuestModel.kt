@@ -109,7 +109,10 @@ data class QuestState(
     /** New tap adventure state; legacy 5-room game fields remain valid. */
     val tapRun: TapRun = TapRun(),
     /** Plan C trial: real-time action exploration session (not persisted). */
-    val actionRun: ActionRun = ActionRun(),
+    val dungeonRun: DungeonRun = DungeonRun(),
+    val bagItems: List<String> = listOf("POTION", "POTION"),
+    val storageItems: List<String> = emptyList(),
+    val maxDepth: Int = 0,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
