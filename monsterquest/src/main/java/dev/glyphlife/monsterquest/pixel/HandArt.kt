@@ -50,7 +50,8 @@ object HandArt {
 
     fun has(species: String): Boolean =
         ART.containsKey(species.removePrefix("ボス")) ||
-            ART64.containsKey(species.removePrefix("ボス"))
+            ART64.containsKey(species.removePrefix("ボス")) ||
+            GenArt.SPRITES.containsKey(species.removePrefix("ボス"))
 
     fun render(monster: WildMonster): PixelSprite =
         PixelSprite.fromArgb(64, 64, renderData(monster))
@@ -123,6 +124,21 @@ object HandArt {
     private fun renderData(monster: WildMonster): IntArray {
         val key = monster.species.removePrefix("ボス")
         val p = pal(monster.element)
+        if (GenArt.SPRITES.containsKey(key)) {
+            val spr = GenArt.SPRITES.getValue(key)
+            val data = IntArray(64 * 64)
+            spr.rows.forEachIndexed { gy, row ->
+                row.forEachIndexed { gx, ch ->
+                    if (ch != '.' && gx in 0 until 64 && gy in 0 until 64) {
+                        val ci = Character.digit(ch, 16)
+                        if (ci in spr.colors.indices)
+                            data[gy * 64 + gx] = spr.colors[ci]
+                    }
+                }
+            }
+            if (monster.isBoss) addCrown(data)
+            return data
+        }
         if (ART64.containsKey(key)) {
             val rows = ART64.getValue(key)
             val data = IntArray(64 * 64)
