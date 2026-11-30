@@ -84,9 +84,28 @@ object MonsterForge {
                 ellipse(x, y, r, r, c)
             }
         }
-        /** Dark outline around every opaque region + soft shadow on
-         * the lower-right of the silhouette. */
+        /** Positional shading (light from above: base pixels near
+         * the top of the silhouette lighten, near the bottom they
+         * darken), then a dark outline around every opaque region. */
         fun finish(p: Pal) {
+            var yMin = W; var yMax = -1
+            for (y in 0 until W) for (x in 0 until W)
+                if (data[y * W + x] != 0) {
+                    if (y < yMin) yMin = y; if (y > yMax) yMax = y
+                }
+            if (yMax > yMin) {
+                val span = (yMax - yMin).toFloat()
+                for (y in yMin..yMax) for (x in 0 until W) {
+                    val i = y * W + x
+                    if (data[i] != p.base) continue
+                    val t = (y - yMin) / span
+                    data[i] = when {
+                        t < 0.30f -> p.light
+                        t > 0.74f -> p.dark
+                        else -> p.base
+                    }
+                }
+            }
             val src = data.copyOf()
             for (y in 0 until W) for (x in 0 until W) {
                 if (src[y * W + x] != 0) continue
@@ -146,14 +165,14 @@ object MonsterForge {
         // body + head
         cv.ellipse(32, 38, 17, 11, p.base)
         cv.ellipse(30, 43, 13, 6, p.belly)
-        cv.ellipse(48, 29, 10, 9, p.base)
-        cv.ellipse(52, 33, 6, 4, p.belly) // muzzle
+        cv.ellipse(48, 28, 12, 10, p.base)
+        cv.ellipse(53, 33, 7, 5, p.belly) // muzzle
         // ears
         cv.tri(42, 22, 46, 12, 49, 21, p.base)
         cv.tri(50, 21, 55, 12, 57, 22, p.base)
-        eyes(cv, 47, 27, 54, 27, big = false)
-        cv.set(56, 32, EYE); cv.set(57, 32, EYE) // nose
-        fang(cv, 53, 36)
+        eyes(cv, 46, 26, 54, 26, big = true)
+        cv.set(58, 32, EYE); cv.set(59, 32, EYE) // nose
+        fang(cv, 54, 37)
     }
 
     private fun avian(cv: Canvas, p: Pal, rng: Random) {
@@ -163,10 +182,10 @@ object MonsterForge {
         cv.ellipse(47, 36, 7, 12, p.dark)
         cv.ellipse(32, 40, 13, 12, p.base)
         cv.ellipse(32, 44, 8, 7, p.belly)
-        cv.ellipse(32, 23, 9, 9, p.base)
+        cv.ellipse(32, 22, 11, 10, p.base)
         cv.tri(28, 16, 32, 8, 36, 16, p.accent) // crest
-        cv.tri(29, 29, 35, 29, 32, 34, p.accent) // beak
-        eyes(cv, 28, 22, 36, 22, big = true)
+        cv.tri(28, 30, 36, 30, 32, 35, p.accent) // beak
+        eyes(cv, 27, 21, 37, 21, big = true)
         cv.rect(28, 52, 30, 56, p.accent); cv.rect(34, 52, 36, 56, p.accent)
     }
 
@@ -284,24 +303,29 @@ object MonsterForge {
         cv.ellipse(25, 54, 5, 3, p.dark); cv.ellipse(39, 54, 5, 3, p.dark)
         cv.ellipse(32, 40, 11, 12, p.base)
         cv.ellipse(32, 44, 7, 7, p.belly)
-        cv.ellipse(32, 22, 10, 9, p.base)
+        cv.ellipse(32, 21, 12, 10, p.base)
         cv.tri(24, 17, 27, 8, 31, 15, p.base) // ear/horn left
         cv.tri(33, 15, 37, 8, 40, 17, p.base)
-        eyes(cv, 28, 21, 36, 21, big = true)
-        fang(cv, 30, 28)
+        eyes(cv, 27, 20, 37, 20, big = true)
+        fang(cv, 29, 28)
         cv.thickLine(43, 44, 52, 50, 2, p.dark) // tail
     }
 
     // ---------- shared face helpers ----------
     private fun eyes(cv: Canvas, x0: Int, y0: Int, x1: Int, y1: Int,
         big: Boolean, glow: Boolean = false) {
-        val r = if (big) 3 else 2
         for ((ex, ey) in listOf(x0 to y0, x1 to y1)) {
-            if (ex == x1 && ey == y1 && x0 == x1 && y0 == y1) {
-                // single-eye call: draw one big eye
+            if (glow) {
+                cv.ellipse(ex, ey, 2, 3, 0xFFFFD23F.toInt())
+                cv.set(ex, ey - 1, WHITE)
+            } else if (big) {
+                cv.ellipse(ex, ey, 3, 4, WHITE)
+                cv.ellipse(ex, ey + 1, 2, 3, EYE)
+                cv.set(ex - 1, ey, WHITE)
+            } else {
+                cv.ellipse(ex, ey, 2, 3, EYE)
+                cv.set(ex - 1, ey - 1, WHITE)
             }
-            cv.ellipse(ex, ey, r, r + 1, if (glow) 0xFFFFD23F.toInt() else EYE)
-            cv.set(ex - 1, ey - 1, WHITE)
         }
     }
 
