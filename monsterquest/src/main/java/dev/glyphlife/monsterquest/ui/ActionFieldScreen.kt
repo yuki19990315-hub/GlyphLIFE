@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private val ActRed = Color(0xFFD71921)
@@ -31,10 +32,10 @@ private val ActLine = Color(0xFF7A7A7A)
 private val ActText = Color(0xFFF5F5F5)
 private val ActMuted = Color(0xFF9A9A9A)
 
-/** Plan C trial screen: portrait real-time action exploration.
- * Left/right hold pads, jump, attack and capture buttons.
- * The run lives in local state at frame rate; captures, orbs and gold
- * are synced back to the shared QuestState as soon as they change. */
+/** Plan C improved screen: top-down portrait ARPG field.
+ * D-pad hold controls, real-time attacks, capture, ability gates.
+ * The run lives in local state at frame rate; captures, orbs and
+ * gold sync back to the shared QuestState as soon as they change. */
 @Composable
 fun ActionFieldScreen(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
@@ -42,17 +43,16 @@ fun ActionFieldScreen(
 ) {
     var local by remember { mutableStateOf(state) }
     val run = local.actionRun
-    var moveDir by remember { mutableIntStateOf(0) }
+    var moveX by remember { mutableIntStateOf(0) }
+    var moveY by remember { mutableIntStateOf(0) }
 
-    // Frame loop.
     LaunchedEffect(Unit) {
         while (true) {
             withFrameNanos { }
             if (local.actionRun.started && !local.actionRun.cleared)
-                local = ActionFieldRules.tick(local, moveDir, 33)
+                local = ActionFieldRules.tick(local, moveX, moveY, 33)
         }
     }
-    // Sync durable outcomes to the parent state.
     LaunchedEffect(local.captures.size, local.captureOrbs,
         local.tapRun.gold, local.actionRun.cleared) {
         if (local.captures.size != state.captures.size ||
@@ -73,16 +73,18 @@ fun ActionFieldScreen(
         FieldGateRules.teamAbilities(local)
     }
     val captureChance = ActionFieldRules.captureChance(local)
+    val nearFoe = run.enemies.filter { it.hp > 0 }.minByOrNull {
+        hypot(run.x - it.x, run.y - it.y)
+    }?.takeIf { hypot(run.x - it.x, run.y - it.y) < 5f }
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Text("ACTION FIELD / 試作", color = ActText,
+        Text("ACTION FIELD / 見下ろしARPG 試作", color = ActText,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
-        // HUD
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HP", color = ActMuted,
                 style = MaterialTheme.typography.labelMedium)
@@ -95,21 +97,21 @@ fun ActionFieldScreen(
             Text(run.hp.toString(), color = ActText,
                 style = MaterialTheme.typography.labelMedium)
         }
-        val foe = run.enemy
-        if (foe != null && run.enemyHp > 0) {
+        if (nearFoe != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(foe.species, color = ActMuted,
+                Text(nearFoe.foe.species, color = ActMuted,
                     style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(6.dp))
                 LinearProgressIndicator(
                     progress = {
-                        run.enemyHp / foe.maxHp.toFloat().coerceAtLeast(1f)
+                        nearFoe.hp /
+                            nearFoe.foe.maxHp.toFloat().coerceAtLeast(1f)
                     },
                     modifier = Modifier.weight(1f),
                     color = Color(0xFFEDEDED),
                     trackColor = Color(0xFF2A2A2A))
                 Spacer(Modifier.width(8.dp))
-                Text(run.enemyHp.toString() + "/" + foe.maxHp,
+                Text(nearFoe.hp.toString() + "/" + nearFoe.foe.maxHp,
                     color = ActText,
                     style = MaterialTheme.typography.labelMedium)
             }
@@ -122,102 +124,128 @@ fun ActionFieldScreen(
             color = ActMuted, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(6.dp))
 
-        // Stage
+        // Map stage (13 x 16 tiles, top-down).
         BoxWithConstraints(
-            Modifier.fillMaxWidth().height(330.dp)
+            Modifier.fillMaxWidth().height(452.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF050505))
                 .border(1.dp, ActLine, RoundedCornerShape(8.dp))
         ) {
-            val tilePx = with(LocalDensity.current) {
-                (maxWidth / 13f).toPx()
+            val density = LocalDensity.current
+            val tilePx = with(density) {
+                minOf(maxWidth / 13f, maxHeight / 16f).toPx()
             }
-            val stageH = with(LocalDensity.current) { maxHeight.toPx() }
-            val floorY = stageH - tilePx * 1.1f
-            val camX = (run.x - 6f).coerceIn(
-                0f, ActionFieldRules.WORLD_W - 13f)
-            fun sx(wx: Float) = (wx - camX) * tilePx
-            fun sy(wy: Float) = floorY - (ActionFieldRules.FLOOR - wy) * tilePx
+            val mapW = tilePx * ActionFieldRules.MAP_W
+            val mapH = tilePx * ActionFieldRules.MAP_H
+            val ox = (with(density) { maxWidth.toPx() } - mapW) / 2f
+            val oy = (with(density) { maxHeight.toPx() } - mapH) / 2f
+            fun sx(wx: Float) = ox + wx * tilePx
+            fun sy(wy: Float) = oy + wy * tilePx
 
-            PixelParallaxStage(
-                area = PixelBiome.MEADOW, position = run.x * 10f,
-                foreground = false, modifier = Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize()) {
-                // Floor line.
-                drawRect(Color(0xFF161616),
-                    topLeft = Offset(0f, floorY),
-                    size = Size(size.width, size.height - floorY))
-                drawLine(Color(0xFFEDEDED), Offset(0f, floorY),
-                    Offset(size.width, floorY), strokeWidth = 2f)
-                // Platforms.
-                for (p in ActionFieldRules.platforms) {
-                    val x0 = sx(p.start); val x1 = sx(p.end)
-                    if (x1 < 0f || x0 > size.width) continue
-                    drawRect(Color(0xFF1C1C1C),
-                        topLeft = Offset(x0, sy(p.y)),
-                        size = Size(x1 - x0, tilePx * 0.35f))
-                    drawLine(Color(0xFFEDEDED), Offset(x0, sy(p.y)),
-                        Offset(x1, sy(p.y)), strokeWidth = 2f)
+                // Dot grid.
+                var gy = 0
+                while (gy < ActionFieldRules.MAP_H.toInt()) {
+                    var gx = 0
+                    while (gx < ActionFieldRules.MAP_W.toInt()) {
+                        drawCircle(Color(0xFF2E2E2E), radius = 1.6f,
+                            center = Offset(
+                                sx(gx + 0.5f), sy(gy + 0.5f)))
+                        gx++
+                    }
+                    gy++
                 }
-                // Chest.
+                // River + bridge.
+                drawRect(Color(0xFF12222E),
+                    topLeft = Offset(sx(0f), sy(ActionFieldRules.RIVER_Y)),
+                    size = Size(mapW, tilePx))
+                drawRect(Color(0xFF2A2A2A),
+                    topLeft = Offset(sx(9f), sy(ActionFieldRules.RIVER_Y)),
+                    size = Size(tilePx * 2f, tilePx))
+                drawLine(Color(0xFFEDEDED),
+                    Offset(sx(9f), sy(ActionFieldRules.RIVER_Y)),
+                    Offset(sx(11f), sy(ActionFieldRules.RIVER_Y)),
+                    strokeWidth = 2f)
+                // Chest on the river island.
                 if (!run.chestTaken) {
-                    val cx = sx(ActionFieldRules.CHEST_X)
                     drawRect(ActRed,
-                        topLeft = Offset(cx - tilePx * 0.3f,
-                            sy(6.8f) - tilePx * 0.55f),
-                        size = Size(tilePx * 0.6f, tilePx * 0.55f))
+                        topLeft = Offset(
+                            sx(ActionFieldRules.CHEST_X - 0.3f),
+                            sy(ActionFieldRules.CHEST_Y - 0.3f)),
+                        size = Size(tilePx * 0.6f, tilePx * 0.6f))
                 }
-                // Smash wall.
-                if (!run.wallBroken) {
-                    val wx = sx(ActionFieldRules.WALL_X)
-                    drawRect(Color(0xFF3A0D10),
-                        topLeft = Offset(wx, floorY - tilePx * 3f),
-                        size = Size(tilePx, tilePx * 3f))
-                    drawRect(ActRed,
-                        topLeft = Offset(wx, floorY - tilePx * 3f),
-                        size = Size(tilePx, 3f))
-                    val cracks = 3 - run.wallHp
+                // Rock row with the breakable tile.
+                var rx = 0
+                while (rx < ActionFieldRules.MAP_W.toInt()) {
+                    val isGate = rx.toFloat() == ActionFieldRules.ROCK_TILE_X
+                    if (!isGate || !run.rockBroken) {
+                        drawRect(
+                            if (isGate) Color(0xFF3A0D10)
+                            else Color(0xFF232323),
+                            topLeft = Offset(
+                                sx(rx.toFloat()),
+                                sy(ActionFieldRules.ROCK_ROW_Y)),
+                            size = Size(tilePx, tilePx))
+                        drawRect(Color(0xFF4A4A4A),
+                            topLeft = Offset(
+                                sx(rx.toFloat()),
+                                sy(ActionFieldRules.ROCK_ROW_Y)),
+                            size = Size(tilePx, 2f))
+                    }
+                    rx++
+                }
+                if (!run.rockBroken) {
+                    val cracks = 3 - run.rockHp
                     for (i in 0 until cracks) {
-                        val cy = floorY - tilePx * (0.7f + i * 0.8f)
+                        val cy = sy(ActionFieldRules.ROCK_ROW_Y + 0.3f +
+                            i * 0.25f)
                         drawLine(Color(0xFFF5F5F5),
-                            Offset(wx + tilePx * 0.15f, cy),
-                            Offset(wx + tilePx * 0.8f, cy - tilePx * 0.3f),
+                            Offset(sx(ActionFieldRules.ROCK_TILE_X + 0.15f),
+                                cy),
+                            Offset(sx(ActionFieldRules.ROCK_TILE_X + 0.85f),
+                                cy - tilePx * 0.2f),
                             strokeWidth = 2f)
                     }
                 }
-                // Goal door.
+                // Solid decoration tiles (trees / boulders).
+                for ((tx, ty) in ActionFieldRules.solids) {
+                    drawCircle(Color(0xFF1D2B1D),
+                        radius = tilePx * 0.42f,
+                        center = Offset(sx(tx + 0.5f), sy(ty + 0.5f)))
+                    drawCircle(Color(0xFF3F5A3F), radius = tilePx * 0.12f,
+                        center = Offset(sx(tx + 0.5f), sy(ty + 0.5f)))
+                }
+                // Goal shrine.
                 val gx = sx(ActionFieldRules.GOAL_X)
-                drawRect(Color.Transparent,
-                    topLeft = Offset(gx, floorY - tilePx * 2.2f),
-                    size = Size(tilePx * 0.9f, tilePx * 2.2f))
+                val gyTop = sy(0.15f)
+                drawLine(ActRed, Offset(gx - tilePx * 0.7f, gyTop),
+                    Offset(gx + tilePx * 0.7f, gyTop), strokeWidth = 4f)
                 drawLine(Color(0xFFF5F5F5),
-                    Offset(gx, floorY - tilePx * 2.2f),
-                    Offset(gx, floorY), strokeWidth = 3f)
+                    Offset(gx - tilePx * 0.55f, gyTop),
+                    Offset(gx - tilePx * 0.55f, gyTop + tilePx * 0.9f),
+                    strokeWidth = 3f)
                 drawLine(Color(0xFFF5F5F5),
-                    Offset(gx + tilePx * 0.9f, floorY - tilePx * 2.2f),
-                    Offset(gx + tilePx * 0.9f, floorY), strokeWidth = 3f)
-                drawLine(Color(0xFFF5F5F5),
-                    Offset(gx, floorY - tilePx * 2.2f),
-                    Offset(gx + tilePx * 0.9f, floorY - tilePx * 2.2f),
+                    Offset(gx + tilePx * 0.55f, gyTop),
+                    Offset(gx + tilePx * 0.55f, gyTop + tilePx * 0.9f),
                     strokeWidth = 3f)
             }
-            // Enemy sprite.
-            if (foe != null && run.enemyHp > 0) {
-                MonsterStaticSprite(foe,
-                    Modifier.size(54.dp).offset {
+            // Enemy sprites.
+            for (e in run.enemies) {
+                if (e.hp <= 0) continue
+                MonsterStaticSprite(e.foe,
+                    Modifier.size(46.dp).offset {
                         IntOffset(
-                            (sx(run.enemyX) - tilePx * 0.75f).roundToInt(),
-                            (sy(ActionFieldRules.FLOOR) - tilePx * 1.5f)
-                                .roundToInt())
+                            (sx(e.x) - tilePx * 0.75f).roundToInt(),
+                            (sy(e.y) - tilePx * 0.75f).roundToInt())
                     }, store, revision)
             }
-            // Player sprite (flashes while hurt cooldown is active).
+            // Player sprite (hidden briefly right after taking a hit).
             if (run.hurtCooldownMs < 400) {
                 MonsterStaticSprite(playerWild,
-                    Modifier.size(58.dp).offset {
+                    Modifier.size(50.dp).offset {
                         IntOffset(
                             (sx(run.x) - tilePx * 0.8f).roundToInt(),
-                            (sy(run.y) - tilePx * 1.55f).roundToInt())
+                            (sy(run.y) - tilePx * 0.8f).roundToInt())
                     }, store, revision)
             }
             if (!run.started || run.cleared) {
@@ -240,27 +268,27 @@ fun ActionFieldScreen(
             modifier = Modifier.heightIn(min = 34.dp))
         Spacer(Modifier.height(4.dp))
 
-        // Controls: hold pads left, action buttons right.
+        // Controls: D-pad cross on the left, actions on the right.
         Row(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Row {
-                HoldPad("◀") { moveDir = it }
-                Spacer(Modifier.width(10.dp))
-                HoldPad("▶") { moveDir = if (it != 0) 1 else 0 }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                HoldPad("▲") { if (it) moveY = -1 else if (moveY < 0) moveY = 0 }
+                Row {
+                    HoldPad("◀") { if (it) moveX = -1 else if (moveX < 0) moveX = 0 }
+                    Spacer(Modifier.width(52.dp))
+                    HoldPad("▶") { if (it) moveX = 1 else if (moveX > 0) moveX = 0 }
+                }
+                HoldPad("▼") { if (it) moveY = 1 else if (moveY > 0) moveY = 0 }
             }
-            Row {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                ActionButton("攻撃", true, ActRed) {
+                    local = ActionFieldRules.attack(local)
+                }
+                Spacer(Modifier.height(10.dp))
                 ActionButton("捕獲", captureChance > 0,
                     Color(0xFF262626)) {
                     local = ActionFieldRules.capture(local)
-                }
-                Spacer(Modifier.width(8.dp))
-                ActionButton("跳", true, Color(0xFF262626)) {
-                    local = ActionFieldRules.jump(local)
-                }
-                Spacer(Modifier.width(8.dp))
-                ActionButton("攻撃", true, ActRed) {
-                    local = ActionFieldRules.attack(local)
                 }
             }
         }
@@ -269,31 +297,30 @@ fun ActionFieldScreen(
                 color = ActRed, style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold)
         }
-        Text("壁は粉砕持ち（岩型・機械型を編成）で叩くと壊れる。" +
-            "高台の宝箱は飛行持ちの空中ジャンプが届く。",
+        Text("岩壁は粉砕持ちで叩いて壊す（南のギアを捕獲すると編成入り）。" +
+            "川は橋か遊泳で渡る。北の祠がゴール。",
             color = ActMuted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
 @Composable
-private fun HoldPad(label: String, onHold: (Int) -> Unit) {
-    val dir = if (label == "◀") -1 else 1
+private fun HoldPad(label: String, onHold: (Boolean) -> Unit) {
     Box(
-        Modifier.size(74.dp)
+        Modifier.size(52.dp)
             .background(ActPanel, RoundedCornerShape(10.dp))
             .border(1.dp, ActLine, RoundedCornerShape(10.dp))
             .pointerInput(label) {
                 awaitEachGesture {
                     awaitFirstDown()
-                    onHold(dir)
+                    onHold(true)
                     waitForUpOrCancellation()
-                    onHold(0)
+                    onHold(false)
                 }
             },
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = ActText,
-            style = MaterialTheme.typography.headlineMedium)
+            style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -302,7 +329,7 @@ private fun ActionButton(
     label: String, enabled: Boolean, color: Color, onClick: () -> Unit
 ) {
     Button(onClick = onClick, enabled = enabled,
-        modifier = Modifier.size(64.dp),
+        modifier = Modifier.size(68.dp),
         shape = RoundedCornerShape(10.dp),
         contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
