@@ -119,6 +119,77 @@ class DungeonRulesTest {
         assertEquals(1, forged.attackUpgrade)
     }
 
+    @Test fun diagonalStepMovesDiagonally() {
+        var s = started()
+        val run = s.dungeonRun
+        val dir = listOf(1 to 1, 1 to -1, -1 to 1, -1 to -1).firstOrNull {
+            DungeonRules.walkable(run, run.px + it.first, run.py + it.second) &&
+                run.enemies.none { e ->
+                    e.x == run.px + it.first && e.y == run.py + it.second
+                } && run.grid[run.py + it.second][run.px + it.first] != '>'
+        } ?: return
+        s = DungeonRules.step(s, dir.first, dir.second, Random(1))
+        assertEquals(run.px + dir.first, s.dungeonRun.px)
+        assertEquals(run.py + dir.second, s.dungeonRun.py)
+    }
+
+    @Test fun recruitOnDefeatJoinsParty() {
+        val s = started()
+        val foe = WildMonster("foe1", "モコ", "草", 30, 5)
+        val after = DungeonRules.tryRecruit(
+            s, s.dungeonRun, foe, Random(0), chancePct = 100)
+        assertEquals(1, after.captures.size)
+        assertEquals(1, after.partyIds.size)
+        // Bosses never join.
+        val boss = DungeonRules.tryRecruit(
+            s, s.dungeonRun, foe.copy(isBoss = true), Random(0),
+            chancePct = 100)
+        assertTrue(boss.captures.isEmpty())
+    }
+
+    @Test fun bellyDrainsAndAppleRestores() {
+        var s = started()
+        s = s.copy(
+            dungeonRun = s.dungeonRun.copy(enemies = emptyList()),
+            bagItems = listOf("APPLE")
+        )
+        s = DungeonRules.waitTurn(s, Random(0))
+        s = DungeonRules.waitTurn(s, Random(0))
+        assertEquals(99, s.dungeonRun.belly)
+        s = s.copy(dungeonRun = s.dungeonRun.copy(belly = 40))
+        s = DungeonRules.useItem(s, "APPLE", Random(0))
+        assertEquals(90, s.dungeonRun.belly)
+        assertTrue(s.bagItems.isEmpty())
+    }
+
+    @Test fun partyMembersFollowIntoDungeon() {
+        val m = WildMonster("m1", "フレア", "火", 33, 7)
+        val s = DungeonRules.start(
+            QuestState(captures = listOf(m), partyIds = listOf("m1")),
+            Random(5))
+        assertEquals(1, s.dungeonRun.followers.size)
+        assertEquals(33, s.dungeonRun.followers[0].hp)
+    }
+
+    @Test fun damageTrapHurtsOnStep() {
+        var s = started()
+        val run = s.dungeonRun
+        val dir = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1).firstOrNull {
+            DungeonRules.walkable(run, run.px + it.first, run.py + it.second) &&
+                run.grid[run.py + it.second][run.px + it.first] != '>'
+        } ?: return
+        s = s.copy(
+            dungeonRun = run.copy(
+                enemies = emptyList(),
+                traps = listOf(
+                    FloorTrap("DMG", run.px + dir.first, run.py + dir.second))
+            )
+        )
+        s = DungeonRules.step(s, dir.first, dir.second, Random(0))
+        assertEquals(DungeonRules.MAX_HP - 10, s.dungeonRun.hp)
+        assertTrue(s.dungeonRun.traps.isEmpty())
+    }
+
     @Test fun partyToggleRespectsCapOfThree() {
         fun m(id: String) = WildMonster(id, "種" + id, "火", 30, 5)
         var s = QuestState(

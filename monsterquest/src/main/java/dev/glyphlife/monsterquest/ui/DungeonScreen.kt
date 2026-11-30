@@ -98,7 +98,7 @@ private fun TownHome(
         Row {
             DotText("G " + state.tapRun.gold, dot = 2.dp)
             Spacer(Modifier.width(16.dp))
-            DotText("ORB x" + state.captureOrbs, dot = 2.dp)
+            DotText("PARTY x" + (state.partyIds.size + 1), dot = 2.dp)
             Spacer(Modifier.width(16.dp))
             DotText("BAG " + state.bagItems.size + "/" +
                 DungeonRules.BAG_CAP, dot = 2.dp)
@@ -142,15 +142,12 @@ private fun TownHome(
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth()) {
-            ShortcutCard("05", "召喚", "モンスター召喚", false,
-                Modifier.weight(1f)) { onNavigate(QuestTab.SUMMON) }
-            Spacer(Modifier.width(10.dp))
-            ShortcutCard("06", "挑戦", "塔とアリーナ", false,
+            ShortcutCard("05", "挑戦", "塔とアリーナ", false,
                 Modifier.weight(1f)) { onNavigate(QuestTab.CHALLENGE) }
+            Spacer(Modifier.width(10.dp))
+            ShortcutCard("06", "相棒ホーム", "相棒と図鑑・合成", false,
+                Modifier.weight(1f)) { onNavigate(QuestTab.HOME) }
         }
-        Spacer(Modifier.height(10.dp))
-        ShortcutCard("07", "相棒ホーム", "相棒と図鑑・合成", false,
-            Modifier.fillMaxWidth()) { onNavigate(QuestTab.HOME) }
         Spacer(Modifier.height(16.dp))
         when (panel) {
             TownPanel.NONE -> Text(
@@ -314,7 +311,7 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
 private fun ItemShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
     Column {
         PanelHeader("03", "アイテム屋")
-        for (kind in listOf("POTION", "WARP", "POWER")) {
+        for (kind in listOf("APPLE", "POTION", "WARP", "POWER")) {
             val price = DungeonRules.itemPrice(kind)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp),
@@ -383,7 +380,6 @@ private fun DungeonField(
 ) {
     val run = state.dungeonRun
     var bagOpen by remember { mutableStateOf(false) }
-    val captureChance = DungeonRules.captureChance(state)
     val playerWild = remember(state.companion) {
         WildMonster(
             state.companion.id, state.companion.name,
@@ -421,9 +417,22 @@ private fun DungeonField(
             Column(horizontalAlignment = Alignment.End) {
                 DotText("G " + state.tapRun.gold, dot = 1.9.dp)
                 Spacer(Modifier.height(4.dp))
-                DotText("ORB x" + state.captureOrbs, dot = 1.9.dp,
-                    color = DMuted)
+                DotText("BAG " + state.bagItems.size + "/" +
+                    DungeonRules.BAG_CAP, dot = 1.9.dp, color = DMuted)
             }
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("おなか", color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.width(8.dp))
+            SegmentedBar(
+                run.belly / DungeonRules.MAX_BELLY.toFloat(),
+                modifier = Modifier.weight(1f), segments = 10,
+                fill = if (run.belly <= 20) DRed else Color(0xFFB8B8B8),
+                height = 6.dp)
+            Spacer(Modifier.width(8.dp))
+            DotText(run.belly.toString(), dot = 1.6.dp, color = DMuted)
         }
         Spacer(Modifier.height(8.dp))
 
@@ -526,6 +535,15 @@ private fun DungeonField(
                                 Offset(x0 + tilePx * 0.65f,
                                     y0 + tilePx * 0.5f), strokeWidth = 3f)
                         }
+                        "APPLE" -> {
+                            drawCircle(DRed, radius = tilePx * 0.22f,
+                                center = Offset(
+                                    x0 + tilePx / 2, y0 + tilePx * 0.55f))
+                            drawCircle(Color(0xFF3F7A3F),
+                                radius = tilePx * 0.09f,
+                                center = Offset(
+                                    x0 + tilePx * 0.58f, y0 + tilePx * 0.3f))
+                        }
                         "POWER" -> drawRect(DRed,
                             topLeft = Offset(
                                 x0 + tilePx * 0.32f, y0 + tilePx * 0.32f),
@@ -545,12 +563,24 @@ private fun DungeonField(
                 MonsterStaticSprite(e.foe,
                     Modifier.size(40.dp).offset {
                         IntOffset(sx(e.x).roundToInt(), sy(e.y).roundToInt())
-                    }, store, revision)
+                    }, store, revision,
+                    direction = dirOf(run.px - e.x, run.py - e.y))
+            }
+            for (f in run.followers) {
+                if (f.hp <= 0) continue
+                if (f.x !in camX until camX + vw ||
+                    f.y !in camY until camY + vh) continue
+                MonsterStaticSprite(f.monster,
+                    Modifier.size(40.dp).offset {
+                        IntOffset(sx(f.x).roundToInt(), sy(f.y).roundToInt())
+                    }, store, revision,
+                    direction = dirOf(run.px - f.x, run.py - f.y))
             }
             MonsterStaticSprite(playerWild,
                 Modifier.size(44.dp).offset {
                     IntOffset(sx(run.px).roundToInt(), sy(run.py).roundToInt())
-                }, store, revision)
+                }, store, revision,
+                direction = dirOf(run.faceX, run.faceY))
             // Overlay: enemy HP bars, player ring + facing, frame corners.
             Canvas(Modifier.fillMaxSize()) {
                 for (e in run.enemies) {
@@ -621,17 +651,25 @@ private fun DungeonField(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                StepPad("▲") { onState(DungeonRules.step(state, 0, -1)) }
+                Row {
+                    StepPad("↖", 46) { onState(DungeonRules.step(state, -1, -1)) }
+                    StepPad("▲", 46) { onState(DungeonRules.step(state, 0, -1)) }
+                    StepPad("↗", 46) { onState(DungeonRules.step(state, 1, -1)) }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepPad("◀") { onState(DungeonRules.step(state, -1, 0)) }
-                    Box(Modifier.size(52.dp),
+                    StepPad("◀", 46) { onState(DungeonRules.step(state, -1, 0)) }
+                    Box(Modifier.size(46.dp),
                         contentAlignment = Alignment.Center) {
                         Box(Modifier.size(7.dp)
                             .background(DRed, CircleShape))
                     }
-                    StepPad("▶") { onState(DungeonRules.step(state, 1, 0)) }
+                    StepPad("▶", 46) { onState(DungeonRules.step(state, 1, 0)) }
                 }
-                StepPad("▼") { onState(DungeonRules.step(state, 0, 1)) }
+                Row {
+                    StepPad("↙", 46) { onState(DungeonRules.step(state, -1, 1)) }
+                    StepPad("▼", 46) { onState(DungeonRules.step(state, 0, 1)) }
+                    StepPad("↘", 46) { onState(DungeonRules.step(state, 1, 1)) }
+                }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row {
@@ -645,22 +683,8 @@ private fun DungeonField(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row {
-                    ActionSquare("捕獲", captureChance > 0) {
-                        onState(DungeonRules.capture(state))
-                    }
-                    Spacer(Modifier.width(10.dp))
                     ActionSquare("バッグ", true) { bagOpen = true }
                 }
-            }
-        }
-        if (captureChance > 0) {
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).background(DRed, CircleShape))
-                Spacer(Modifier.width(6.dp))
-                Text("捕獲チャンス 成功率 " + captureChance + "%",
-                    color = DRed, fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -721,20 +745,28 @@ private fun BagPanel(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text("回復薬：HP+50 / ちからのタネ：冒険中 攻撃+3 / " +
-                "帰還のオーブ：街へ戻る",
+            Text("リンゴ：おなか+50 / 回復薬：HP+50 / " +
+                "ちからのタネ：冒険中 攻撃+3 / 帰還のオーブ：街へ戻る",
                 color = DMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
+private fun dirOf(dx: Int, dy: Int):
+    dev.glyphlife.monsterquest.pixel.SpriteDir = when {
+    dy < 0 -> dev.glyphlife.monsterquest.pixel.SpriteDir.UP
+    dy > 0 -> dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN
+    dx < 0 -> dev.glyphlife.monsterquest.pixel.SpriteDir.LEFT
+    else -> dev.glyphlife.monsterquest.pixel.SpriteDir.RIGHT
+}
+
 @Composable
-private fun StepPad(label: String, onStep: () -> Unit) {
+private fun StepPad(label: String, sizeDp: Int = 52, onStep: () -> Unit) {
     val latest = rememberUpdatedState(onStep)
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     Box(
-        Modifier.size(52.dp)
+        Modifier.size(sizeDp.dp)
             .background(Color(0xFF161616), RoundedCornerShape(8.dp))
             .pointerInput(label) {
                 awaitEachGesture {
