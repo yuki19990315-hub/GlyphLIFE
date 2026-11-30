@@ -247,6 +247,7 @@ fun JourneyExploreScreen(
     onCapture:()->Unit,onHeal:()->Unit,
     onSkill:(String,Boolean)->Unit,
     onBranch:(Int)->Unit,onShrine:(Int)->Unit,onBurst:()->Unit,
+    onGate:(Boolean)->Unit,
     onAutoCapture:()->Unit,
     onAllocateStat:(String)->Unit,
     onBuySupply:(String)->Unit,onClassic:()->Unit
@@ -638,6 +639,47 @@ fun JourneyExploreScreen(
         if(target!=null) {
             Text("◎ 追跡： "+target.species+"（通常遭遇の45%）",
                 color=RunCyan,style=MaterialTheme.typography.labelSmall)
+        }
+        val teamAbilities=FieldGateRules.teamAbilities(state)
+        Text("⚑ フィールド能力： "+
+            (if(teamAbilities.isEmpty())"なし（編成で変わる）"
+            else teamAbilities.joinToString("・"){it.label})+
+            "　／　ゲート突破 ${journey.gatesCleared} 回"+
+            "　／　次の関門 ${FieldGateRules.nextGateAfter(roadX)*10}m",
+            color=RunCyan,style=MaterialTheme.typography.labelSmall)
+        if(journey.gatePending) {
+            val gateAbility=FieldGateRules.gateAt(journey.gatePosition)
+            if(gateAbility!=null) {
+                val passable=FieldGateRules.canPass(state,gateAbility)
+                Surface(color=Color(0xFF3A2A18),
+                    shape=RoundedCornerShape(8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Text("⚠ ${gateAbility.gateTitle}（${journey.gatePosition*10}m）",
+                            color=RunGold,fontWeight=FontWeight.Bold,
+                            style=MaterialTheme.typography.titleSmall)
+                        Text(if(passable)
+                                "編成の「${gateAbility.label}」で突破できる！ 報酬あり"
+                            else "「${gateAbility.label}」を持つ仲間が編成にいない。" +
+                                "捕まえて編成すると報酬付きで突破できる",
+                            color=RunText,
+                            style=MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick={onGate(true)},
+                                enabled=passable,
+                                modifier=Modifier.weight(1f)
+                            ) {Text("能力で突破",
+                                style=MaterialTheme.typography.labelSmall)}
+                            OutlinedButton(
+                                onClick={onGate(false)},
+                                modifier=Modifier.weight(1f)
+                            ) {Text("迂回する（報酬なし）",
+                                style=MaterialTheme.typography.labelSmall)}
+                        }
+                    }
+                }
+            }
         }
         if(run.phase==TapPhase.WALK && roadX>0 &&
             roadX%100 in 0..2) {

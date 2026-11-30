@@ -679,6 +679,9 @@ class MonsterQuestActivity : ComponentActivity() {
                                     onShrine={choice->
                                         update(JourneyRules.chooseShrine(state,choice))
                                     },
+                                    onGate={clear->
+                                        update(FieldGateRules.resolve(state,clear))
+                                    },
                                     onBurst={
                                         update(MinuteRoadRules.burst(state))
                                     },

@@ -309,6 +309,10 @@ class QuestStorage(context: Context) {
         .put("roadSpeed",j.roadSpeed)
         .put("roadWisdom",j.roadWisdom)
         .put("roadLuck",j.roadLuck)
+        .put("gatePending",j.gatePending)
+        .put("gatePosition",j.gatePosition)
+        .put("gateResolvedPosition",j.gateResolvedPosition)
+        .put("gatesCleared",j.gatesCleared)
 
     private fun readJourney(o:JSONObject):JourneyState=JourneyState(
         classic=o.optBoolean("classic",false),
@@ -333,7 +337,11 @@ class QuestStorage(context: Context) {
         roadVitality=o.optInt("roadVitality",0).coerceIn(0,9999),
         roadSpeed=o.optInt("roadSpeed",0).coerceIn(0,9999),
         roadWisdom=o.optInt("roadWisdom",0).coerceIn(0,9999),
-        roadLuck=o.optInt("roadLuck",0).coerceIn(0,9999)
+        roadLuck=o.optInt("roadLuck",0).coerceIn(0,9999),
+        gatePending=o.optBoolean("gatePending",false),
+        gatePosition=o.optInt("gatePosition",-1).coerceIn(-1,100000),
+        gateResolvedPosition=o.optInt("gateResolvedPosition",-1).coerceIn(-1,99999),
+        gatesCleared=o.optInt("gatesCleared",0).coerceIn(0,999999)
     )
 
     private fun writeTapRun(r:TapRun):JSONObject=JSONObject()

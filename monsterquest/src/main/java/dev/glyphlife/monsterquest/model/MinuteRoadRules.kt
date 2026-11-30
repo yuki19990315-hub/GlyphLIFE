@@ -83,6 +83,9 @@ object MinuteRoadRules {
         val s=prepare(state)
         val j=s.journey
         val run=s.tapRun
+        // A pending field gate is a decision point: walking is halted
+        // until the player clears it with an ability or bypasses it.
+        if(j.gatePending)return s
         if(run.enemy!=null && run.phase in listOf(TapPhase.FIGHT,TapPhase.BOSS)) {
             if(!inRange(s)) {
                 val x=(j.roadPosition+1).coerceAtMost(j.roadEnemyPosition-1)
@@ -98,6 +101,10 @@ object MinuteRoadRules {
         }
         if(j.roadPosition>=MAX_POSITION)return s
         val x=j.roadPosition+1
+        // Stepping onto an unresolved gate tile stops the journey instead
+        // of moving: the gate becomes pending and waits for a decision.
+        if(FieldGateRules.gateAt(x)!=null &&
+            x>j.gateResolvedPosition)return FieldGateRules.arrive(s,x)
         val next=s.copy(
             journey=j.copy(roadPosition=x,
                 roadBestPosition=maxOf(j.roadBestPosition,x),repeatMs=0),
@@ -120,6 +127,11 @@ object MinuteRoadRules {
     fun pressLeft(state:QuestState):QuestState {
         if(ChallengeRules.active(state))return state
         val s=prepare(state)
+        // Backing away from a pending gate cancels the decision; the gate
+        // stays unresolved and will trigger again on the next approach.
+        if(s.journey.gatePending)return s.copy(
+            journey=s.journey.copy(gatePending=false,gatePosition=-1,repeatMs=0),
+            tapRun=s.tapRun.copy(message="関門から引き返した"))
         val x=(s.journey.roadPosition-1).coerceAtLeast(0)
         if(x==s.journey.roadPosition)return s
         return s.copy(journey=s.journey.copy(roadPosition=x,repeatMs=0),
@@ -181,6 +193,8 @@ object MinuteRoadRules {
         if(elapsedMs<=0 || state.journey.classic ||
             ChallengeRules.active(state))return state
         val s=prepare(state)
+        // Time freezes while a field gate waits for the player's decision.
+        if(s.journey.gatePending)return s
         val dt=elapsedMs.coerceIn(1,160)
         val enemyTurn=if(inRange(s))TapAdventure.tick(s,dt,rng) else s
         val fought=finishAction(s,enemyTurn)
