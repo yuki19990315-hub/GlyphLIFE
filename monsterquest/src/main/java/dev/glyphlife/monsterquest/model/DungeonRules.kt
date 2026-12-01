@@ -168,12 +168,19 @@ object DungeonRules {
             val foe = makeFoe(rng, depth, area)
             DungeonEnemy(foe, foe.maxHp, c.first, c.second)
         }.toMutableList()
-        // Boss floor every 5 floors: a big foe guards the stairs room.
+        // Boss floor every 5 floors: the area's dedicated boss
+        // guards the stairs room.
         if (depth % 5 == 0) {
-            val base = makeFoe(rng, depth, area)
-            val boss = base.copy(
-                maxHp = base.maxHp * 3, attack = base.attack + 4,
-                isBoss = true, species = "ボス" + base.species
+            val def = SpeciesCatalog.bossFor(area)
+            val boss = WildMonster(
+                id = "boss" + rng.nextInt(1_000_000_000).toString(),
+                species = def.name,
+                element = def.element,
+                maxHp = 90 + depth * 16 + def.hpMod,
+                attack = (8 + depth + def.atkMod).coerceAtLeast(1),
+                bodyType = def.body.name,
+                designSeed = "forge-v1",
+                isBoss = true
             )
             val spots = listOf(
                 goal.cx + 1 to goal.cy, goal.cx - 1 to goal.cy,
@@ -297,9 +304,10 @@ object DungeonRules {
      *  permanent: HP +4 and ATK +1 per level (cap 50), applied to
      *  the stored monster and to its follower copy on the floor
      *  (which also heals by the HP gained). Exposed for tests. */
-    fun awardKillXp(state: QuestState, runIn: DungeonRun): QuestState {
+    fun awardKillXp(state: QuestState, runIn: DungeonRun,
+        mult: Int = 1): QuestState {
         if (runIn.followers.isEmpty()) return state
-        val amount = killXp(runIn.depth)
+        val amount = killXp(runIn.depth) * mult
         val ids = runIn.followers.map { it.monster.id }.toSet()
         val ups = mutableListOf<String>()
         fun grown(m: WildMonster): WildMonster {
@@ -333,13 +341,17 @@ object DungeonRules {
 
     private fun killReward(state: QuestState, runIn: DungeonRun,
         target: DungeonEnemy, rng: Random): QuestState {
+        val goldGain = if (target.foe.isBoss) 150 else 30
         var next = state.copy(
-            dungeonRun = say(runIn, target.foe.species + " を倒した！ +30G"),
+            dungeonRun = say(runIn,
+                target.foe.species + " を倒した！ +" + goldGain + "G"),
             tapRun = state.tapRun.copy(
-                gold = (state.tapRun.gold + 30).coerceAtMost(999999)
+                gold = (state.tapRun.gold + goldGain)
+                    .coerceAtMost(999999)
             )
         )
-        next = awardKillXp(next, next.dungeonRun)
+        next = awardKillXp(next, next.dungeonRun,
+            if (target.foe.isBoss) 3 else 1)
         next = tryRecruit(next, next.dungeonRun, target.foe, rng)
         return next
     }
