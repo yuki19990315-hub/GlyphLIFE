@@ -239,14 +239,14 @@ object DungeonRules {
             } ?: (floor.px to floor.py + 1)
             DungeonFollower(m, m.maxHp, spot.first, spot.second)
         }
-        return state.copy(
+        val base = recordDepth(state, area, 1)
+        return base.copy(
             dungeonRun = floor.copy(
                 followers = followers,
                 message = entryMessage(area),
                 log = listOf(entryMessage(area))
             ),
-            maxDepth = maxOf(state.maxDepth, 1),
-            dexSeen = state.dexSeen + seenOf(floor)
+            dexSeen = base.dexSeen + seenOf(floor)
         )
     }
 
@@ -319,6 +319,19 @@ object DungeonRules {
     fun dexReward(tier: Int): Int = when (tier) {
         1 -> 500; 2 -> 1500; 3 -> 3000; 4 -> 6000; 5 -> 15000
         else -> 0
+    }
+
+    /** Records a reached depth globally and per area.
+     *  Exposed for tests. */
+    fun recordDepth(state: QuestState, area: String,
+        depth: Int): QuestState {
+        val per = state.maxDepthByArea[area] ?: 0
+        return state.copy(
+            maxDepth = maxOf(state.maxDepth, depth),
+            maxDepthByArea = if (depth > per)
+                state.maxDepthByArea + (area to depth)
+            else state.maxDepthByArea
+        )
     }
 
     /** Adds one to the encyclopedia defeat count. Exposed for tests. */
@@ -599,10 +612,11 @@ object DungeonRules {
             )
             var msg = "B" + descended.depth + "F に降りた"
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
-            return state.copy(
+            val base = recordDepth(state, descended.area,
+                descended.depth)
+            return base.copy(
                 dungeonRun = say(descended, msg),
-                maxDepth = maxOf(state.maxDepth, descended.depth),
-                dexSeen = state.dexSeen + seenOf(descended)
+                dexSeen = base.dexSeen + seenOf(descended)
             )
         }
         // Item pickup.

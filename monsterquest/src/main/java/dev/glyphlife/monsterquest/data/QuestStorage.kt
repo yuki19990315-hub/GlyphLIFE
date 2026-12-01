@@ -119,6 +119,12 @@ class QuestStorage(context: Context) {
                         .filter { it in DungeonRules.ITEM_KINDS }.take(60)
                 } ?: emptyList(),
                 maxDepth = obj.optInt("maxDepth", 0).coerceIn(0, 999),
+                maxDepthByArea = obj.optJSONObject("maxDepthByArea")
+                    ?.let { o ->
+                        o.keys().asSequence()
+                            .associateWith { o.optInt(it, 0) }
+                            .filterValues { it > 0 }
+                    } ?: emptyMap(),
                 dexSeen = obj.optJSONArray("dexSeen")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }.toSet()
                 } ?: emptySet(),
@@ -196,6 +202,9 @@ class QuestStorage(context: Context) {
                 s.storageItems.forEach { put(it) }
             })
             .put("maxDepth", s.maxDepth)
+            .put("maxDepthByArea", JSONObject().apply {
+                s.maxDepthByArea.forEach { (k, v) -> put(k, v) }
+            })
             .put("dexSeen", JSONArray().apply {
                 s.dexSeen.sorted().forEach { put(it) }
             })

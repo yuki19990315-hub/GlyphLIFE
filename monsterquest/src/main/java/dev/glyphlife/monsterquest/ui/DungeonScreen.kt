@@ -156,6 +156,12 @@ private fun TownHome(
                 Text("うみへ出発", fontWeight = FontWeight.Bold)
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text("最深記録　どうくつ B" +
+            (state.maxDepthByArea["cave"] ?: 0) + "F　もり B" +
+            (state.maxDepthByArea["forest"] ?: 0) + "F　うみ B" +
+            (state.maxDepthByArea["ocean"] ?: 0) + "F",
+            color = DMuted, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth()) {
             ShortcutCard("01", "編成", "パーティ変更", false,
