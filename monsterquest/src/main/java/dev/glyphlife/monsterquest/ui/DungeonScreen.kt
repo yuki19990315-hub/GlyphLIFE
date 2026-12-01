@@ -33,6 +33,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
@@ -394,8 +398,6 @@ private fun DungeonField(
             label = "pulse").value
     // Deeper floors stain the walls toward dark red.
     val depthT = ((run.depth - 1) / 9f).coerceIn(0f, 1f)
-    val wallColor = lerp(Color(0xFF232323), Color(0xFF3D0E13), depthT)
-    val wallTop = lerp(Color(0xFF454545), Color(0xFF6E1A21), depthT)
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -442,39 +444,35 @@ private fun DungeonField(
                 .coerceIn(0, DungeonRules.MAP_H - vh)
             fun sx(cx: Int) = (cx - camX) * tilePx
             fun sy(cy: Int) = (cy - camY) * tilePx
+            val mapBitmap = remember(run.grid, depthT) {
+                val cell = DungeonTiles.CELL
+                android.graphics.Bitmap.createBitmap(
+                    DungeonTiles.renderMap(run.grid, depthT),
+                    DungeonRules.MAP_W * cell,
+                    DungeonRules.MAP_H * cell,
+                    android.graphics.Bitmap.Config.ARGB_8888
+                ).asImageBitmap()
+            }
             Canvas(Modifier.fillMaxSize()) {
+                drawImage(
+                    image = mapBitmap,
+                    srcOffset = IntOffset(camX * DungeonTiles.CELL,
+                        camY * DungeonTiles.CELL),
+                    srcSize = IntSize(vw * DungeonTiles.CELL,
+                        vh * DungeonTiles.CELL),
+                    dstOffset = IntOffset(0, 0),
+                    dstSize = IntSize((vw * tilePx).toInt(),
+                        (vh * tilePx).toInt()),
+                    filterQuality = FilterQuality.None)
                 for (gy in camY until camY + vh) {
                     if (gy !in run.grid.indices) continue
                     val row = run.grid[gy]
                     for (gx in camX until camX + vw) {
                         if (gx !in row.indices) continue
-                        val c = row[gx]
+                        if (row[gx] != '>') continue
                         val x0 = sx(gx); val y0 = sy(gy)
-                        if (c == '#') {
-                            drawRect(wallColor,
-                                topLeft = Offset(x0, y0),
-                                size = Size(tilePx, tilePx))
-                            drawRect(wallTop,
-                                topLeft = Offset(x0, y0),
-                                size = Size(tilePx, 3f))
-                            drawRect(Color(0xFF0A0A0A),
-                                topLeft = Offset(x0, y0 + tilePx - 3f),
-                                size = Size(tilePx, 3f))
-                            drawCircle(Color(0xFF101010), radius = 1.8f,
-                                center = Offset(
-                                    x0 + tilePx / 2, y0 + tilePx / 2))
-                        } else {
-                            drawRect(
-                                if ((gx + gy) % 2 == 0) Color(0xFF0A0A0A)
-                                else Color(0xFF060606),
-                                topLeft = Offset(x0, y0),
-                                size = Size(tilePx, tilePx))
-                            drawCircle(Color(0xFF2E2E2E), radius = 1.5f,
-                                center = Offset(
-                                    x0 + tilePx / 2, y0 + tilePx / 2))
-                            if (c == '>') {
-                                val a = pulse
-                                val col = DRed.copy(alpha = a)
+                        val a = pulse
+                        val col = DRed.copy(alpha = a)
                                 drawLine(col,
                                     Offset(x0 + tilePx * 0.28f,
                                         y0 + tilePx * 0.3f),
@@ -495,8 +493,6 @@ private fun DungeonField(
                                         y0 + tilePx * 0.77f),
                                     Offset(x0 + tilePx * 0.72f,
                                         y0 + tilePx * 0.55f), strokeWidth = 3.5f)
-                            }
-                        }
                     }
                 }
                 for (item in run.items) {
