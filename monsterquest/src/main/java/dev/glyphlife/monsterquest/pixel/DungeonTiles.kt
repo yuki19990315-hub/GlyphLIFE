@@ -308,7 +308,10 @@ object DungeonTiles {
 
 
     /** Renders the whole map at [CELL] px per cell. Returns ARGB pixels
-     *  of size (gridWidth * CELL) x (gridHeight * CELL), row-major. */
+     *  of size (gridWidth * CELL) x (gridHeight * CELL), row-major.
+     *  Textures are mirror-tiled over a 4x4-cell period so repetition
+     *  stays inconspicuous; walls whose cell below is open floor get a
+     *  darker stretched "face" along their lower edge for height. */
     fun renderMap(grid: List<String>, redT: Float): IntArray {
         val h = grid.size
         val w = if (h == 0) 0 else grid[0].length
@@ -317,22 +320,73 @@ object DungeonTiles {
         fun isWall(x: Int, y: Int): Boolean =
             y !in 0 until h || x !in 0 until w || grid[y][x] == '#'
         val rt = redT.coerceIn(0f, 1f)
+        fun mirror(v: Int): Int {
+            val m = v % 256
+            return if (m < TEX) m else 255 - m
+        }
+        fun redden(c0: Int): Int {
+            if (rt <= 0f) return c0
+            val r = (((c0 shr 16) and 0xFF) * (1f - 0.50f * rt)).toInt()
+            val g = (((c0 shr 8) and 0xFF) * (1f - 0.80f * rt)).toInt()
+            val b = ((c0 and 0xFF) * (1f - 0.80f * rt)).toInt()
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
         for (gy in 0 until h) {
             for (gx in 0 until w) {
-                val wall = grid[gy][gx] == '#'
+                val cellCh = grid[gy][gx]
+                val wall = cellCh == '#'
                 val tex = if (wall) WALL_TEX else FLOOR_TEX
-                val ox = (gx % 2) * CELL
-                val oy = (gy % 2) * CELL
+                val hash = ((gx * 73856093) xor (gy * 19349663)) and 0x7FFFFFFF
+                val varF = if (wall) 1f else when (hash % 6) {
+                    0 -> 0.90f
+                    1 -> 1.06f
+                    else -> 1f
+                }
+                val face = wall && !isWall(gx, gy + 1)
+                val faceTop = CELL - 26
                 for (py in 0 until CELL) {
                     for (px in 0 until CELL) {
-                        var c = tex[(oy + py) * TEX + ox + px]
-                        if (wall && rt > 0f) {
-                            val r = (((c shr 16) and 0xFF) * (1f - 0.50f * rt)).toInt()
-                            val g = (((c shr 8) and 0xFF) * (1f - 0.80f * rt)).toInt()
-                            val b = ((c and 0xFF) * (1f - 0.80f * rt)).toInt()
-                            c = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                        // Walls mirror-tile (their small stones hide the
+                        // symmetry); the floor tiles plainly, since its
+                        // large cracks made mirror motifs obvious.
+                        val tx = if (wall) mirror(gx * CELL + px)
+                            else (gx % 2) * CELL + px
+                        var c: Int
+                        if (face && py >= faceTop) {
+                            val fy = (py - faceTop) * CELL / (CELL - faceTop)
+                            c = tex[mirror(gy * CELL + fy) * TEX + tx]
+                            c = shade(c, 0.68f)
+                        } else {
+                            val ty = if (wall) mirror(gy * CELL + py)
+                                else (gy % 2) * CELL + py
+                            c = tex[ty * TEX + tx]
+                            if (!wall && varF != 1f) c = shade(c, varF)
                         }
+                        if (wall) c = redden(c)
                         out[(gy * CELL + py) * outW + gx * CELL + px] = c
+                    }
+                }
+                if (face) {
+                    for (py in faceTop - 2 until faceTop) {
+                        for (px in 0 until CELL) {
+                            val i = (gy * CELL + py) * outW + gx * CELL + px
+                            out[i] = shade(out[i], 0.45f)
+                        }
+                    }
+                }
+                if (cellCh == '>') {
+                    for (s in 0..2) {
+                        val y0 = 8 + s * 18
+                        for (py in y0 until y0 + 14) {
+                            for (px in 10 until CELL - 10) {
+                                val i = (gy * CELL + py) * outW + gx * CELL + px
+                                out[i] = shade(out[i], 1f - 0.13f * (s + 1))
+                            }
+                        }
+                        for (px in 10 until CELL - 10) {
+                            val i = (gy * CELL + y0) * outW + gx * CELL + px
+                            out[i] = blend(out[i], 255, 255, 255, 0.28f)
+                        }
                     }
                 }
             }
@@ -341,13 +395,12 @@ object DungeonTiles {
         for (gy in 0 until h) {
             for (gx in 0 until w) {
                 val wall = grid[gy][gx] == '#'
-                // sides: 0=top 1=bottom 2=left 3=right
+                val face = wall && !isWall(gx, gy + 1)
                 for (side in 0..3) {
                     val nx = gx + intArrayOf(0, 0, -1, 1)[side]
                     val ny = gy + intArrayOf(-1, 1, 0, 0)[side]
                     val nWall = isWall(nx, ny)
-                    if (wall && !nWall) {
-                        // light rim on the exposed side of the wall
+                    if (wall && !nWall && !(face && side == 1)) {
                         for (d in 0..1) {
                             for (k in 0 until CELL) {
                                 val px = when (side) {
@@ -357,17 +410,16 @@ object DungeonTiles {
                                     0 -> d; 1 -> CELL - 1 - d; else -> k
                                 }
                                 val i = (gy * CELL + py) * outW + gx * CELL + px
-                                out[i] = blend(out[i], 255, 255, 255, 0.32f)
+                                out[i] = blend(out[i], 255, 255, 255, 0.38f)
                             }
                         }
                     }
                     if (!wall && nWall) {
-                        // soft shadow cast on the floor next to a wall
                         for (d in 0..7) {
                             val f = when {
-                                d <= 1 -> 0.55f
-                                d <= 4 -> 0.75f
-                                else -> 0.90f
+                                d <= 1 -> 0.50f
+                                d <= 4 -> 0.70f
+                                else -> 0.88f
                             }
                             for (k in 0 until CELL) {
                                 val px = when (side) {
