@@ -334,7 +334,7 @@ private fun PartyPanel(
                 MonsterStaticSprite(m, Modifier.size(46.dp), store, revision)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.species, color = DText,
+                    Text(m.species + " Lv" + m.level, color = DText,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium)
                     DotText("LV" + m.level, dot = 1.6.dp, color = DMuted)
