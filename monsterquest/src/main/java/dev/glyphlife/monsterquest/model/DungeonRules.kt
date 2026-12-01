@@ -284,6 +284,23 @@ object DungeonRules {
             dexSeen = state.dexSeen + foe.species,
             dexOwned = state.dexOwned + foe.species
         )
+        // Encyclopedia milestone: every 10 newly owned species
+        // pays out the tiers crossed.
+        val tiers = next.dexOwned.size / 10
+        if (tiers > next.dexRewardsClaimed) {
+            var reward = 0
+            for (t in next.dexRewardsClaimed + 1..tiers) {
+                reward += dexReward(t)
+            }
+            run = say(run, "図鑑 " + tiers * 10 +
+                "種達成！ ご褒美 +" + reward + "G")
+            next = next.copy(
+                tapRun = next.tapRun.copy(gold =
+                    (next.tapRun.gold + reward).coerceAtMost(999999)),
+                dexRewardsClaimed = tiers,
+                dungeonRun = run
+            )
+        }
         if (next.partyIds.size < 3) {
             next = next.copy(partyIds = next.partyIds + member.id)
             if (run.followers.size < 3) {
@@ -295,6 +312,13 @@ object DungeonRules {
             }
         }
         return next
+    }
+
+    /** Gold paid when the owned-encyclopedia count crosses a
+     *  milestone tier (tier 1 = 10 species, ..., tier 5 = all 50). */
+    fun dexReward(tier: Int): Int = when (tier) {
+        1 -> 500; 2 -> 1500; 3 -> 3000; 4 -> 6000; 5 -> 15000
+        else -> 0
     }
 
     /** XP each follower on the floor earns per kill. */

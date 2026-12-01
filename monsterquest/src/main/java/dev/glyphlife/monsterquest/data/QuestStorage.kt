@@ -124,6 +124,7 @@ class QuestStorage(context: Context) {
                 } ?: emptySet(),
                 dexOwned = obj.optJSONArray("dexOwned")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }.toSet()
+                dexRewardsClaimed = obj.optInt("dexRewardsClaimed", 0),
                 } ?: emptySet(),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
@@ -193,6 +194,7 @@ class QuestStorage(context: Context) {
             .put("dexSeen", JSONArray().apply {
                 s.dexSeen.sorted().forEach { put(it) }
             })
+            .put("dexRewardsClaimed", s.dexRewardsClaimed)
             .put("dexOwned", JSONArray().apply {
                 s.dexOwned.sorted().forEach { put(it) }
             })

@@ -268,6 +268,20 @@ private fun DexPanel(
             SpeciesCatalog.all.count { it.name in state.dexOwned } +
             "/50",
             color = DText, style = MaterialTheme.typography.titleSmall)
+        val ownedCount =
+            SpeciesCatalog.all.count { it.name in state.dexOwned }
+        val nextTier = state.dexRewardsClaimed + 1
+        if (nextTier <= 5) {
+            Text("次のご褒美: " + nextTier * 10 + "種で +" +
+                DungeonRules.dexReward(nextTier) + "G（あと" +
+                (nextTier * 10 - ownedCount) + "種）",
+                color = Color(0xFFFFC107),
+                style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text("ご褒美は全部受け取り済み！",
+                color = Color(0xFFFFC107),
+                style = MaterialTheme.typography.bodyMedium)
+        }
         Text("全エリアを回ってコンプリートを目指そう",
             color = DMuted, style = MaterialTheme.typography.labelSmall)
         for ((area, label) in listOf(
