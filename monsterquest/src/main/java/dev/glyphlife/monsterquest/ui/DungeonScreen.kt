@@ -393,6 +393,9 @@ private fun DexPanel(
             SpeciesCatalog.all.count { it.name in state.dexOwned } +
             "/50",
             color = DText, style = MaterialTheme.typography.titleSmall)
+        Text("レア個体 仲間 " + state.dexRare.size + "種（★）",
+            color = Color(0xFFFFC107),
+            style = MaterialTheme.typography.bodyMedium)
         val ownedCount =
             SpeciesCatalog.all.count { it.name in state.dexOwned }
         val nextTier = state.dexRewardsClaimed + 1
@@ -446,7 +449,10 @@ private fun DexPanel(
                     }
                     Spacer(Modifier.width(8.dp))
                     Column {
-                        Text(if (seen) def.name else "？？？",
+                        Text(if (seen) def.name +
+                                (if (def.name in state.dexRare)
+                                    " ★" else "")
+                            else "？？？",
                             color = DText,
                             style = MaterialTheme.typography.bodyMedium)
                         Text(
@@ -456,7 +462,10 @@ private fun DexPanel(
                                     (6 + def.atkMod) + "　討伐" +
                                     (state.dexKills[def.name] ?: 0) +
                                     "体　スキル:" +
-                                    DungeonRules.skillName(def.element)
+                                    DungeonRules.skillName(def.element,
+                                        state.captures.firstOrNull {
+                                            it.species == def.name
+                                        }?.skillChoice ?: 0)
                                 seen -> "発見済み・詳細は仲間にすると見える"
                                 else -> "まだ見ていない"
                             },
@@ -486,6 +495,12 @@ private fun RecordsPanel(state: QuestState) {
             Text(def.name + "　" + (state.dexKills[def.name] ?: 0) + "体",
                 color = DText, style = MaterialTheme.typography.bodyMedium)
         }
+        Text(SpeciesCatalog.FINAL_BOSS.name + "　" +
+            state.finalBossKills + "体",
+            color = Color(0xFFFFC107),
+            style = MaterialTheme.typography.bodyMedium)
+        Text("レア個体 仲間 " + state.dexRare.size + "種",
+            color = DText, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(10.dp))
         Text("総討伐数 " + state.dexKills.values.sum() + "体", color = DText,
             style = MaterialTheme.typography.bodyMedium)
@@ -535,7 +550,12 @@ private fun HowToPanel() {
             "属性玉は投げると着弾点にその属性の床ができる。店で60G、フロアにも落ちてる",
             "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)",
             "B10Fからは暗闇フロア。自分の周りしかよく見えない。階段はうっすら見える",
-            "たいまつを使うと30ターン視界が広がる。店で80G、フロアにも落ちてる"
+            "たいまつを使うと30ターン視界が広がる。店で80G、フロアにも落ちてる",
+            "B30Fごとにラスボス「深淵の王」が待つ。倒すと3000G、冒険は終わらず続く",
+            "レア個体: 2%で色違いが出現。能力1.2倍、倒すとお金3倍、仲間になる確率も3倍。図鑑に★がつく",
+            "特技は編成画面で切り替えられる。属性ごとに2つのスキルから選べる（リーダーも仲間も）",
+            "行商人: たまにフロアに現れる。金の輪が目印、重なると店より割高（1.5倍）で1つだけ買える",
+            "迷子: 「？」のモンスターに重なると救出。お礼がもらえ、たまにそのまま仲間になる"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -555,6 +575,49 @@ private fun PartyPanel(
         Text("最大3体／リーダーは相棒固定。能力（粉砕・遊泳など）は編成で効く",
             color = DMuted, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.height(6.dp))
+        // The leader: its chosen skill drives the player's own
+        // attacks, so it gets a toggle here like everyone else.
+        val comp = state.companion
+        val compWild = remember(comp) {
+            WildMonster(
+                comp.id, comp.name, comp.element, 100,
+                10 + comp.level, level = comp.level,
+                bodyType = if (comp.element == "光") "SPIRIT" else "")
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .background(Color(0xFF1A0508), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MonsterStaticSprite(compWild, Modifier.size(46.dp),
+                store, revision)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(comp.name + "（リーダー）", color = DText,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("特技（" + comp.element + "）: " +
+                    DungeonRules.skillNames(comp.element)
+                        .joinToString(" / "),
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            Button(
+                onClick = {
+                    onState(DungeonRules.toggleCompanionSkill(state))
+                },
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF262626),
+                    contentColor = Color.White)
+            ) {
+                Text("特技「" +
+                    DungeonRules.skillName(comp.element,
+                        comp.skillChoice) + "」")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         if (state.captures.isEmpty()) {
             Text("まだ仲間がいません。ダンジョンで捕獲しよう。",
                 color = DMuted, style = MaterialTheme.typography.bodySmall)
@@ -571,13 +634,29 @@ private fun PartyPanel(
                 MonsterStaticSprite(m, Modifier.size(46.dp), store, revision)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.species + " Lv" + m.level, color = DText,
+                    Text(m.species + " Lv" + m.level +
+                        (if (m.rare) " ★" else ""), color = DText,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium)
-                    DotText("LV" + m.level, dot = 1.6.dp, color = DMuted)
+                    Text("特技（" + m.element + "）: " +
+                        DungeonRules.skillNames(m.element)
+                            .joinToString(" / "),
+                        color = DMuted,
+                        style = MaterialTheme.typography.labelSmall)
                 }
-                Text(m.element, color = DMuted,
-                    style = MaterialTheme.typography.labelMedium)
+                Button(
+                    onClick = {
+                        onState(DungeonRules.toggleSkill(state, m.id))
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF262626),
+                        contentColor = Color.White)
+                ) {
+                    Text("特技「" +
+                        DungeonRules.skillName(m.element,
+                            m.skillChoice) + "」")
+                }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
@@ -719,6 +798,16 @@ private fun DungeonField(
 ) {
     val run = state.dungeonRun
     var bagOpen by remember { mutableStateOf(false) }
+    // The merchant dialog opens while the leader stands on the
+    // merchant's tile; leaving the tile re-arms it for next time.
+    var merchantDismissed by remember(run.depth) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(run.px, run.py, run.event?.done) {
+        val e = run.event
+        if (e == null || run.px != e.x || run.py != e.y)
+            merchantDismissed = false
+    }
     val playerWild = remember(state.companion) {
         WildMonster(
             state.companion.id, state.companion.name,
@@ -976,7 +1065,11 @@ private fun DungeonField(
                 if (e.hp <= 0) continue
                 if (e.x !in camX until camX + vw ||
                     e.y !in camY until camY + vh) continue
-                val escale = if (e.foe.isBoss) 1.75f else 1.3f
+                val escale = when {
+                    DungeonRules.isFinalBoss(e.foe) -> 2.2f
+                    e.foe.isBoss -> 1.75f
+                    else -> 1.3f
+                }
                 MonsterStaticSprite(e.foe,
                     Modifier.size(tileDp * escale).offset {
                         IntOffset(
@@ -1002,6 +1095,45 @@ private fun DungeonField(
                     shadeLevel = if (dark) DungeonLight.level(
                         f.x - run.px, f.y - run.py, lightRadius) else 0)
             }
+            // The floor's event NPC (merchant / lost monster):
+            // a friendly sprite that never moves or fights.
+            run.event?.let { ev ->
+                if (!ev.done && ev.x in camX until camX + vw &&
+                    ev.y in camY until camY + vh) {
+                    val def = SpeciesCatalog.all
+                        .firstOrNull { it.name == ev.species }
+                    val npc = WildMonster(
+                        id = "npc-" + ev.kind, species = ev.species,
+                        element = def?.element ?: "草",
+                        maxHp = 10, attack = 1,
+                        bodyType = def?.body?.name ?: "",
+                        designSeed = "forge-v1")
+                    MonsterStaticSprite(npc,
+                        Modifier.size(tileDp * 1.3f).offset {
+                            IntOffset(
+                                (sx(ev.x) - tilePx * 0.15f)
+                                    .roundToInt(),
+                                (sy(ev.y) - tilePx * 0.15f)
+                                    .roundToInt())
+                        }, store, revision,
+                        shadeLevel = if (dark) DungeonLight.level(
+                            ev.x - run.px, ev.y - run.py,
+                            lightRadius) else 0)
+                    if (ev.kind == "RESCUE") {
+                        Text("？",
+                            color = Color(0xFFFFC107),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    (sx(ev.x) + tilePx * 0.38f)
+                                        .roundToInt(),
+                                    (sy(ev.y) - tilePx * 0.42f)
+                                        .roundToInt())
+                            })
+                    }
+                }
+            }
             MonsterStaticSprite(playerWild,
                 Modifier.size(tileDp * 1.45f).offset {
                     IntOffset((sx(run.px) - tilePx * 0.225f).roundToInt(),
@@ -1022,6 +1154,35 @@ private fun DungeonField(
                     drawRect(DRed,
                         topLeft = Offset(x0 + 3f, y0 - 2f),
                         size = Size((tilePx - 6f) * frac, 4f))
+                }
+                // Rare specimens sparkle: a gold diamond overhead.
+                for (e in run.enemies) {
+                    if (e.hp <= 0 || !e.foe.rare) continue
+                    if (e.x !in camX until camX + vw ||
+                        e.y !in camY until camY + vh) continue
+                    val cx0 = sx(e.x) + tilePx / 2
+                    val cy0 = sy(e.y) - tilePx * 0.16f
+                    val r = tilePx * 0.13f
+                    val path = Path()
+                    path.moveTo(cx0, cy0 - r)
+                    path.lineTo(cx0 + r, cy0)
+                    path.lineTo(cx0, cy0 + r)
+                    path.lineTo(cx0 - r, cy0)
+                    path.close()
+                    drawPath(path, Color(0xFFFFC107))
+                }
+                // The merchant wears a gold ring so it never
+                // reads as an enemy.
+                run.event?.let { ev ->
+                    if (!ev.done && ev.kind == "MERCHANT" &&
+                        ev.x in camX until camX + vw &&
+                        ev.y in camY until camY + vh) {
+                        drawCircle(Color(0xFFFFC107),
+                            radius = tilePx * 0.47f,
+                            center = Offset(sx(ev.x) + tilePx / 2,
+                                sy(ev.y) + tilePx / 2),
+                            style = Stroke(width = 3f))
+                    }
                 }
                 val px0 = sx(run.px); val py0 = sy(run.py)
                 drawCircle(Color(0xFFF5F5F5), radius = tilePx * 0.34f,
@@ -1062,6 +1223,16 @@ private fun DungeonField(
                         onState(DungeonRules.giveUp(state)); bagOpen = false
                     },
                     onClose = { bagOpen = false })
+            }
+            val evNow = run.event
+            if (evNow != null && evNow.kind == "MERCHANT" &&
+                !evNow.done && run.px == evNow.x &&
+                run.py == evNow.y && !merchantDismissed) {
+                MerchantPanel(state, evNow,
+                    onBuy = { kind ->
+                        onState(DungeonRules.buyFromMerchant(state, kind))
+                    },
+                    onClose = { merchantDismissed = true })
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -1171,6 +1342,73 @@ private fun BagPanel(
             Text("リンゴ：HP+25 / 回復薬：HP+50 / " +
                 "ちからのタネ：冒険中 攻撃+3 / 帰還のオーブ：街へ戻る",
                 color = DMuted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun MerchantPanel(
+    state: QuestState, ev: FloorEvent,
+    onBuy: (String) -> Unit, onClose: () -> Unit
+) {
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000))
+        .padding(14.dp)) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DotText("SHOP", dot = 2.6.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("行商人", color = DText,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(4.dp))
+            RedRule()
+            Spacer(Modifier.height(8.dp))
+            Text("「いらっしゃい！ めずらしい品があるよ」",
+                color = DText,
+                style = MaterialTheme.typography.bodyMedium)
+            Text("所持金 " + state.tapRun.gold + "G　" +
+                "バッグ " + state.bagItems.size + "/" +
+                DungeonRules.BAG_CAP,
+                color = Color(0xFFFFC107),
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(8.dp))
+            for (kind in ev.stock) {
+                val price = DungeonRules.merchantPrice(kind)
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(DungeonRules.itemLabel(kind), color = DText,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium)
+                    DotText(price.toString() + "G", dot = 1.8.dp,
+                        color = DMuted)
+                    Spacer(Modifier.width(10.dp))
+                    Button(onClick = { onBuy(kind) },
+                        enabled = state.tapRun.gold >= price &&
+                            state.bagItems.size <
+                                DungeonRules.BAG_CAP,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DRed,
+                            contentColor = Color.White)) {
+                        Text("買う")
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = onClose,
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF262626),
+                    contentColor = Color.White)) {
+                Text("やめる")
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("店より割高（1.5倍）。1つ買うと行商人は去ってしまう",
+                color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
         }
     }
 }

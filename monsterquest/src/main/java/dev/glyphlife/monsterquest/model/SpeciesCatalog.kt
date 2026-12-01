@@ -91,6 +91,13 @@ object SpeciesCatalog {
     fun bossFor(area: String): SpeciesDef =
         BOSSES[area] ?: BOSSES.getValue("cave")
 
+    /** The one true final boss, waiting on every 30th floor in
+     *  place of the area boss. Stats are set explicitly in
+     *  DungeonRules (HP 650 / ATK 44); the hpMod/atkMod here are
+     *  unused flavour. Never in any pool, never recruitable. */
+    val FINAL_BOSS = SpeciesDef("深淵の王", "闇",
+        MonsterBodyType.GOLEM, 0, 0)
+
     /** Species living in the forest area: plants, insects and
      *  woodland animals. */
     private val FOREST_NAMES = setOf(
