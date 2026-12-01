@@ -97,6 +97,20 @@ private fun TownHome(
                     dot = 2.6.dp, color = DRed)
             }
         }
+        Spacer(Modifier.height(8.dp))
+        val townBitmap = remember {
+            android.graphics.Bitmap.createBitmap(
+                dev.glyphlife.monsterquest.pixel.TownArt.pixels(),
+                dev.glyphlife.monsterquest.pixel.TownArt.W,
+                dev.glyphlife.monsterquest.pixel.TownArt.H,
+                android.graphics.Bitmap.Config.ARGB_8888
+            ).asImageBitmap()
+        }
+        androidx.compose.foundation.Image(
+            bitmap = townBitmap, contentDescription = null,
+            modifier = Modifier.fillMaxWidth().height(104.dp)
+                .clip(RoundedCornerShape(6.dp)),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         Spacer(Modifier.height(6.dp))
         RedRule()
         Spacer(Modifier.height(8.dp))
@@ -248,8 +262,11 @@ private fun DexPanel(
 ) {
     Column {
         PanelHeader("07", "モンスター図鑑")
-        Text("発見 " + state.dexSeen.size + "/50　仲間 " +
-            state.dexOwned.size + "/50",
+        Text("発見 " +
+            SpeciesCatalog.all.count { it.name in state.dexSeen } +
+            "/50　仲間 " +
+            SpeciesCatalog.all.count { it.name in state.dexOwned } +
+            "/50",
             color = DText, style = MaterialTheme.typography.titleSmall)
         Text("全エリアを回ってコンプリートを目指そう",
             color = DMuted, style = MaterialTheme.typography.labelSmall)
@@ -632,10 +649,14 @@ private fun DungeonField(
                 if (e.hp <= 0) continue
                 if (e.x !in camX until camX + vw ||
                     e.y !in camY until camY + vh) continue
+                val escale = if (e.foe.isBoss) 1.75f else 1.3f
                 MonsterStaticSprite(e.foe,
-                    Modifier.size(tileDp * 1.3f).offset {
-                        IntOffset((sx(e.x) - tilePx * 0.15f).roundToInt(),
-                            (sy(e.y) - tilePx * 0.15f).roundToInt())
+                    Modifier.size(tileDp * escale).offset {
+                        IntOffset(
+                            (sx(e.x) - tilePx * (escale - 1f) / 2)
+                                .roundToInt(),
+                            (sy(e.y) - tilePx * (escale - 1f) / 2)
+                                .roundToInt())
                     }, store, revision,
                     direction = dirOf(run.px - e.x, run.py - e.y))
             }

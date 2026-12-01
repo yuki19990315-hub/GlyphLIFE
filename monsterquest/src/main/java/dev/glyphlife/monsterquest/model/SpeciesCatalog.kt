@@ -78,6 +78,19 @@ object SpeciesCatalog {
     fun random(rng: kotlin.random.Random): SpeciesDef =
         all[rng.nextInt(all.size)]
 
+    /** Dedicated boss per area, guarding every 5th floor. Bosses
+     *  are not part of the catalogue pools and cannot be recruited. */
+    val BOSSES: Map<String, SpeciesDef> = mapOf(
+        "cave" to SpeciesDef("ゴーレムキング", "光",
+            MonsterBodyType.GOLEM, 60, 6),
+        "forest" to SpeciesDef("マンドラキング", "草",
+            MonsterBodyType.GOLEM, 55, 7),
+        "ocean" to SpeciesDef("クラーケン", "水",
+            MonsterBodyType.SPIRIT, 58, 8))
+
+    fun bossFor(area: String): SpeciesDef =
+        BOSSES[area] ?: BOSSES.getValue("cave")
+
     /** Species living in the forest area: plants, insects and
      *  woodland animals. */
     private val FOREST_NAMES = setOf(
