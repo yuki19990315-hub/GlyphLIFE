@@ -40,7 +40,7 @@ class ParticleFxTriggerTest {
     }
 
     @Test
-    fun gasExplosionProducesExplosionFx() {
+    fun gasExplosionProducesBigExplosionFx() {
         val run = DungeonRun(
             active = true, grid = grid, px = 0, py = 0, hp = 100,
             fields = listOf(
@@ -48,7 +48,10 @@ class ParticleFxTriggerTest {
                 FieldTile("FIRE", 2, 1, 4)))
         val after = DungeonRules.resolveReactions(
             QuestState(dungeonRun = run), Random(1))
-        assertTrue(fxAt(after, DungeonRules.FX_EXPLOSION, 1, 1))
+        assertTrue(fxAt(after, DungeonRules.FX_BIG_EXPLOSION, 1, 1))
+        assertTrue("the big burst replaces the standard one",
+            after.dungeonRun.fx.none {
+                it.kind == DungeonRules.FX_EXPLOSION })
     }
 
     @Test

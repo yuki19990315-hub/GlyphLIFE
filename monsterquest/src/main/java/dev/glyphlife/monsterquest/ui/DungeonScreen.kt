@@ -846,8 +846,7 @@ private fun DungeonField(
         }
     }
     val fxBitmaps = remember {
-        listOf(DungeonRules.FX_EXPLOSION, DungeonRules.FX_POISON,
-            DungeonRules.FX_LIGHTNING).associateWith { kind ->
+        ParticleFx.SPRITES.keys.associateWith { kind ->
             (0 until ParticleFx.frameCount(kind)).mapNotNull { fr ->
                 ParticleFx.pixels(kind, fr)?.let { px ->
                     android.graphics.Bitmap.createBitmap(
