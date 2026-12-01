@@ -119,6 +119,8 @@ data class QuestState(
     val dexOwned: Set<String> = emptySet(),
     /** Encyclopedia milestone tiers already paid out (10 species each). */
     val dexRewardsClaimed: Int = 0,
+    /** Per-species defeat counts for the encyclopedia. */
+    val dexKills: Map<String, Int> = emptyMap(),
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,

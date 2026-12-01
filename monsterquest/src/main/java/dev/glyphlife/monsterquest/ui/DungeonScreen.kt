@@ -311,7 +311,7 @@ private fun DexPanel(
                                 designSeed = "forge-v1")
                         }
                         MonsterStaticSprite(dummy, Modifier.size(40.dp),
-                            store, revision)
+                            store, revision, gray = !owned)
                     } else {
                         Box(Modifier.size(40.dp),
                             contentAlignment = Alignment.Center) {
@@ -326,8 +326,11 @@ private fun DexPanel(
                             style = MaterialTheme.typography.bodyMedium)
                         Text(
                             when {
-                                owned -> "仲間になったことがある"
-                                seen -> def.element + "属性・発見済み"
+                                owned -> def.element + "属性　HP" +
+                                    (37 + def.hpMod) + " ATK" +
+                                    (6 + def.atkMod) + "　討伐" +
+                                    (state.dexKills[def.name] ?: 0) + "体"
+                                seen -> "発見済み・詳細は仲間にすると見える"
                                 else -> "まだ見ていない"
                             },
                             color = DMuted,

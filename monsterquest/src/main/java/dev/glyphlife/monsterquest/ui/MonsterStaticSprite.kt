@@ -23,7 +23,9 @@ fun MonsterStaticSprite(
     monster: WildMonster, modifier: Modifier = Modifier,
     store: MonsterArtworkStore? = null, revision: Int = 0,
     direction: dev.glyphlife.monsterquest.pixel.SpriteDir =
-        dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN
+        dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN,
+    /** Render desaturated (encyclopedia: seen but not yet befriended). */
+    gray: Boolean = false
 ) {
     val sprite = remember(monster, store, revision, direction) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
@@ -43,6 +45,11 @@ fun MonsterStaticSprite(
     }
     Image(
         bitmap = sprite,
+        colorFilter = if (gray)
+            androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                androidx.compose.ui.graphics.ColorMatrix().apply {
+                    setToSaturation(0f)
+                }) else null,
         contentDescription = "${monster.species}・属性${monster.element}・進化${monster.stage}の64×64ドット絵",
         modifier = modifier.aspectRatio(1f),
         contentScale = ContentScale.Fit,

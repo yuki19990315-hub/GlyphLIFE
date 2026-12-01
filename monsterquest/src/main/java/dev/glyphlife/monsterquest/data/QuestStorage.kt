@@ -126,6 +126,11 @@ class QuestStorage(context: Context) {
                     (0 until a.length()).map { a.optString(it) }.toSet()
                 } ?: emptySet(),
                 dexRewardsClaimed = obj.optInt("dexRewardsClaimed", 0),
+                dexKills = obj.optJSONObject("dexKills")?.let { o ->
+                    o.keys().asSequence()
+                        .associateWith { o.optInt(it, 0) }
+                        .filterValues { it > 0 }
+                } ?: emptyMap(),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
@@ -195,6 +200,9 @@ class QuestStorage(context: Context) {
                 s.dexSeen.sorted().forEach { put(it) }
             })
             .put("dexRewardsClaimed", s.dexRewardsClaimed)
+            .put("dexKills", JSONObject().apply {
+                s.dexKills.forEach { (k, v) -> put(k, v) }
+            })
             .put("dexOwned", JSONArray().apply {
                 s.dexOwned.sorted().forEach { put(it) }
             })

@@ -321,6 +321,11 @@ object DungeonRules {
         else -> 0
     }
 
+    /** Adds one to the encyclopedia defeat count. Exposed for tests. */
+    fun recordKill(state: QuestState, species: String): QuestState =
+        state.copy(dexKills = state.dexKills +
+            (species to (state.dexKills[species] ?: 0) + 1))
+
     /** XP each follower on the floor earns per kill. */
     fun killXp(depth: Int): Int = 12 + depth * 3
 
@@ -374,6 +379,7 @@ object DungeonRules {
                     .coerceAtMost(999999)
             )
         )
+        next = recordKill(next, target.foe.species)
         next = awardKillXp(next, next.dungeonRun,
             if (target.foe.isBoss) 3 else 1)
         next = tryRecruit(next, next.dungeonRun, target.foe, rng)
