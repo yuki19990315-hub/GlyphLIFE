@@ -238,7 +238,8 @@ object DungeonRules {
                 message = entryMessage(area),
                 log = listOf(entryMessage(area))
             ),
-            maxDepth = maxOf(state.maxDepth, 1)
+            maxDepth = maxOf(state.maxDepth, 1),
+            dexSeen = state.dexSeen + seenOf(floor)
         )
     }
 
@@ -249,6 +250,10 @@ object DungeonRules {
     }
 
     // ------------------------------------------------------------ turns
+
+    /** Species visible on a floor, boss prefixes stripped. */
+    private fun seenOf(run: DungeonRun): Set<String> =
+        run.enemies.map { it.foe.species.removePrefix("ボス") }.toSet()
 
     private fun say(run: DungeonRun, msg: String): DungeonRun = run.copy(
         message = msg, log = (run.log + msg).takeLast(4)
@@ -268,7 +273,9 @@ object DungeonRules {
             foe.species + " が仲間になりたがっている！ 仲間になった")
         var next = state.copy(
             captures = state.captures + member,
-            dungeonRun = run
+            dungeonRun = run,
+            dexSeen = state.dexSeen + foe.species,
+            dexOwned = state.dexOwned + foe.species
         )
         if (next.partyIds.size < 3) {
             next = next.copy(partyIds = next.partyIds + member.id)
@@ -510,7 +517,8 @@ object DungeonRules {
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
             return state.copy(
                 dungeonRun = say(descended, msg),
-                maxDepth = maxOf(state.maxDepth, descended.depth)
+                maxDepth = maxOf(state.maxDepth, descended.depth),
+                dexSeen = state.dexSeen + seenOf(descended)
             )
         }
         // Item pickup.

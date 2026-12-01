@@ -119,6 +119,12 @@ class QuestStorage(context: Context) {
                         .filter { it in DungeonRules.ITEM_KINDS }.take(60)
                 } ?: emptyList(),
                 maxDepth = obj.optInt("maxDepth", 0).coerceIn(0, 999),
+                dexSeen = obj.optJSONArray("dexSeen")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }.toSet()
+                } ?: emptySet(),
+                dexOwned = obj.optJSONArray("dexOwned")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }.toSet()
+                } ?: emptySet(),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
@@ -184,6 +190,12 @@ class QuestStorage(context: Context) {
                 s.storageItems.forEach { put(it) }
             })
             .put("maxDepth", s.maxDepth)
+            .put("dexSeen", JSONArray().apply {
+                s.dexSeen.sorted().forEach { put(it) }
+            })
+            .put("dexOwned", JSONArray().apply {
+                s.dexOwned.sorted().forEach { put(it) }
+            })
             .put("huntTargetId",s.huntTargetId)
             .put("catalog", JSONArray().apply {
                 s.catalog.takeLast(150).forEach { put(wildToJson(it)) }
