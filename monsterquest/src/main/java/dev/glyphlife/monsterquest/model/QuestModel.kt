@@ -123,6 +123,10 @@ data class QuestState(
     val dexRewardsClaimed: Int = 0,
     /** Per-species defeat counts for the encyclopedia. */
     val dexKills: Map<String, Int> = emptyMap(),
+    /** Unlocked achievement ids (see DungeonRules.ACHIEVEMENTS). */
+    val achievements: Set<String> = emptySet(),
+    /** Total elemental field combos triggered. */
+    val comboCount: Int = 0,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,

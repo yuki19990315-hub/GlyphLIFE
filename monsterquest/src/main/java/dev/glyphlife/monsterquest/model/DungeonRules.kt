@@ -360,7 +360,7 @@ object DungeonRules {
                 log = listOf(entry)
             ),
             dexSeen = base.dexSeen + seenOf(floor)
-        )
+        ).let { checkAchievements(it) }
     }
 
     private fun entryMessage(area: String): String = when (area) {
@@ -872,7 +872,11 @@ object DungeonRules {
                     if (reacted) break@outer
                 }
             }
-            if (!reacted) break
+            if (reacted) {
+                next = next.copy(comboCount = next.comboCount + 1)
+            } else {
+                break
+            }
         }
         return next
     }
@@ -957,6 +961,67 @@ object DungeonRules {
             enemies = run.enemies.map {
                 it.copy(cool = maxOf(0, it.cool - 1)) })
         return next.copy(dungeonRun = run)
+    }
+
+    // ------------------------------------------------------- achievements
+
+    data class Achievement(
+        val id: String, val name: String, val desc: String,
+        val reward: Int, val goal: Int,
+        val progress: (QuestState) -> Int
+    )
+
+    fun bossKills(state: QuestState): Int =
+        SpeciesCatalog.BOSSES.values.sumOf {
+            state.dexKills[it.name] ?: 0
+        }
+
+    val ACHIEVEMENTS: List<Achievement> = listOf(
+        Achievement("depth5", "深淵への一歩", "B5Fに到達", 100, 5) {
+            it.maxDepth },
+        Achievement("depth10", "深層到達者", "B10Fに到達", 300, 10) {
+            it.maxDepth },
+        Achievement("depth20", "最深部を目指す者", "B20Fに到達",
+            1000, 20) { it.maxDepth },
+        Achievement("boss1", "ボスハンター", "ボスを1体倒す", 200, 1) {
+            bossKills(it) },
+        Achievement("boss5", "ボススレイヤー", "ボスを5体倒す", 800, 5) {
+            bossKills(it) },
+        Achievement("dex20", "図鑑コレクター", "図鑑20種を仲間に",
+            300, 20) { it.dexOwned.size },
+        Achievement("dex50", "図鑑マスター", "図鑑50種コンプリート",
+            2000, 50) { it.dexOwned.size },
+        Achievement("kills100", "討伐者", "モンスターを100体倒す",
+            300, 100) { it.dexKills.values.sum() },
+        Achievement("kills500", "殲滅者", "モンスターを500体倒す",
+            1000, 500) { it.dexKills.values.sum() },
+        Achievement("combo1", "属性使い", "フィールドコンボを起こす",
+            150, 1) { it.comboCount },
+        Achievement("combo10", "コンボ職人", "フィールドコンボ10回",
+            600, 10) { it.comboCount },
+        Achievement("rich", "富豪", "所持金5000G", 500, 5000) {
+            it.tapRun.gold }
+    )
+
+    /**
+     * Unlocks any achievements the state now satisfies, paying
+     * their gold rewards and announcing them in the run log.
+     */
+    fun checkAchievements(state: QuestState): QuestState {
+        var next = state
+        for (a in ACHIEVEMENTS) {
+            if (a.id in next.achievements) continue
+            if (a.progress(next) < a.goal) continue
+            next = next.copy(
+                achievements = next.achievements + a.id,
+                tapRun = next.tapRun.copy(
+                    gold = next.tapRun.gold + a.reward))
+            if (next.dungeonRun.active) {
+                next = next.copy(dungeonRun = say(next.dungeonRun,
+                    "実績解除！「" + a.name + "」 +" + a.reward + "G"))
+            }
+        }
+        return next
     }
 
     /** Adds one to the encyclopedia defeat count. Exposed for tests. */
@@ -1250,7 +1315,7 @@ object DungeonRules {
         if (!next.dungeonRun.active) return next
         next = enemiesAct(next, next.dungeonRun, rng)
         if (!next.dungeonRun.active) return next
-        return fieldsTick(next, rng)
+        return checkAchievements(fieldsTick(next, rng))
     }
 
     private fun strike(state: QuestState, runIn: DungeonRun,
@@ -1363,10 +1428,10 @@ object DungeonRules {
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
             val base = recordDepth(state, descended.area,
                 descended.depth)
-            return base.copy(
+            return checkAchievements(base.copy(
                 dungeonRun = say(descended, msg),
                 dexSeen = base.dexSeen + seenOf(descended)
-            )
+            ))
         }
         // Item pickup.
         val item = moved.items.firstOrNull { it.x == tx && it.y == ty }

@@ -112,11 +112,13 @@ class QuestStorage(context: Context) {
                 captureOrbs = obj.optInt("captureOrbs", 3).coerceIn(0, 99),
                 bagItems = obj.optJSONArray("bagItems")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }
-                        .filter { it in DungeonRules.ITEM_KINDS }.take(40)
+                        .filter { it in DungeonRules.ITEM_KINDS ||
+                        it in DungeonRules.ORB_KINDS }.take(40)
                 } ?: listOf("POTION", "POTION"),
                 storageItems = obj.optJSONArray("storageItems")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }
-                        .filter { it in DungeonRules.ITEM_KINDS }.take(60)
+                        .filter { it in DungeonRules.ITEM_KINDS ||
+                        it in DungeonRules.ORB_KINDS }.take(60)
                 } ?: emptyList(),
                 maxDepth = obj.optInt("maxDepth", 0).coerceIn(0, 999),
                 maxDepthByArea = obj.optJSONObject("maxDepthByArea")
@@ -137,6 +139,10 @@ class QuestStorage(context: Context) {
                         .associateWith { o.optInt(it, 0) }
                         .filterValues { it > 0 }
                 } ?: emptyMap(),
+                achievements = obj.optJSONArray("achievements")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }.toSet()
+                } ?: emptySet(),
+                comboCount = obj.optInt("comboCount", 0).coerceIn(0, 999999),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
@@ -212,6 +218,10 @@ class QuestStorage(context: Context) {
             .put("dexKills", JSONObject().apply {
                 s.dexKills.forEach { (k, v) -> put(k, v) }
             })
+            .put("achievements", JSONArray().apply {
+                s.achievements.sorted().forEach { put(it) }
+            })
+            .put("comboCount", s.comboCount)
             .put("dexOwned", JSONArray().apply {
                 s.dexOwned.sorted().forEach { put(it) }
             })

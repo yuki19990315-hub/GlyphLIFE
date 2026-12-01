@@ -405,6 +405,21 @@ private fun RecordsPanel(state: QuestState) {
             "/50　仲間 " +
             SpeciesCatalog.all.count { it.name in state.dexOwned } + "/50",
             color = DText, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(10.dp))
+        Text("実績 " + state.achievements.size + "/" +
+            DungeonRules.ACHIEVEMENTS.size, color = DText,
+            style = MaterialTheme.typography.titleSmall)
+        for (a in DungeonRules.ACHIEVEMENTS) {
+            val unlocked = a.id in state.achievements
+            val prog = minOf(a.progress(state), a.goal)
+            Text(
+                (if (unlocked) "★ " else "☆ ") + a.name + "　" +
+                    a.desc +
+                    (if (unlocked) "　+" + a.reward + "G"
+                    else "　" + prog + "/" + a.goal),
+                color = if (unlocked) Color(0xFFFFC107) else DMuted,
+                style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
