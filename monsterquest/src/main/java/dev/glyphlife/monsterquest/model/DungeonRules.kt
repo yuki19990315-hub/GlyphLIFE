@@ -16,7 +16,14 @@ import kotlin.random.Random
 data class DungeonEnemy(
     val foe: WildMonster, val hp: Int, val x: Int, val y: Int,
     /** Turns left unable to act (grass/thunder skills). */
-    val sleep: Int = 0
+    val sleep: Int = 0,
+    /** Turns until this foe can spit a ranged field orb again. */
+    val cool: Int = 0
+)
+
+/** A lingering elemental field on one floor tile. */
+data class FieldTile(
+    val kind: String, val x: Int, val y: Int, val turns: Int
 )
 
 data class DungeonFollower(
@@ -42,6 +49,7 @@ data class DungeonRun(
     val enemies: List<DungeonEnemy> = emptyList(),
     val followers: List<DungeonFollower> = emptyList(),
     val items: List<FloorItem> = emptyList(),
+    val fields: List<FieldTile> = emptyList(),
     val traps: List<FloorTrap> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
@@ -415,6 +423,174 @@ object DungeonRules {
         return HitResult(dmg.coerceAtLeast(1), skill, sleep, drain)
     }
 
+    // ------------------------------------------------------------ fields
+
+    /** The field a ranged orb of this element lays, if any. */
+    fun fieldKindFor(element: String): String? = when (element) {
+        "草" -> "POISON"; "火" -> "FIRE"; "水" -> "WATER"; else -> null
+    }
+
+    fun fieldName(kind: String): String = when (kind) {
+        "POISON" -> "毒"; "FIRE" -> "炎"; else -> "水"
+    }
+
+    /** Damage for standing on a field; some elements are immune
+     *  to their own field. */
+    fun fieldDamage(kind: String, element: String): Int = when (kind) {
+        "POISON" -> if (element == "草") 0 else 6
+        "FIRE" -> if (element == "火") 0 else 10
+        else -> 0
+    }
+
+    /**
+     * Lays a field tile, applying the cleansing rules: water
+     * purifies poison and fire around it, and poison/fire landing
+     * on water is cleansed away instead. Exposed for tests.
+     */
+    fun addField(run: DungeonRun, kind: String, x: Int,
+        y: Int): DungeonRun {
+        var fields = run.fields
+        if (kind == "WATER") {
+            fields = fields.filterNot {
+                (it.kind == "POISON" || it.kind == "FIRE") &&
+                    cheb(it.x, it.y, x, y) <= 1
+            }
+        } else {
+            if (fields.any {
+                it.kind == "WATER" && it.x == x && it.y == y
+            }) return run
+            fields = fields.filterNot { it.x == x && it.y == y }
+        }
+        val turns = if (kind == "FIRE") 4 else 6
+        return run.copy(fields = fields + FieldTile(kind, x, y, turns))
+    }
+
+    /** Lays the shooter's element field; light purifies instead. */
+    private fun layField(run: DungeonRun, element: String, x: Int,
+        y: Int): DungeonRun {
+        if (element == "光") {
+            return run.copy(fields = run.fields.filterNot {
+                cheb(it.x, it.y, x, y) <= 1 })
+        }
+        val kind = fieldKindFor(element) ?: return run
+        return addField(run, kind, x, y)
+    }
+
+    /**
+     * Ranged attack in the facing direction (up to 4 tiles, walls
+     * block). The orb carries the first follower's element, or the
+     * companion's when solo, and lays that element's field where
+     * it lands.
+     */
+    fun shoot(state: QuestState,
+        rng: Random = Random.Default): QuestState {
+        val run = state.dungeonRun
+        if (!run.active) return state
+        val el = run.followers.firstOrNull()?.monster?.element
+            ?: state.companion.element
+        var endX = run.px; var endY = run.py
+        var target: DungeonEnemy? = null
+        for (s in 1..4) {
+            val nx = run.px + run.faceX * s
+            val ny = run.py + run.faceY * s
+            if (!walkable(run, nx, ny)) break
+            endX = nx; endY = ny
+            target = run.enemies.firstOrNull {
+                it.hp > 0 && it.x == nx && it.y == ny
+            }
+            if (target != null) break
+        }
+        var next = state
+        var r = run
+        if (target != null) {
+            val hit = rollHit((playerAttack(state) * 0.9).toInt(),
+                el, target.foe.element, rng, canStatus = true)
+            val hp = (target.hp - hit.dmg).coerceAtLeast(0)
+            r = r.copy(
+                enemies = r.enemies.map {
+                    if (it === target) it.copy(hp = hp,
+                        sleep = maxOf(it.sleep, hit.sleep)) else it
+                },
+                hp = (r.hp + hit.drain).coerceAtMost(MAX_HP))
+            r = say(r, "遠距離攻撃！ " + target.foe.species + " に " +
+                hit.dmg + effNote(el, target.foe.element) +
+                skillNote(hit.skill))
+            next = next.copy(dungeonRun = r)
+            if (hp <= 0) {
+                next = killReward(next, r, target, rng)
+                r = next.dungeonRun
+            }
+            r = layField(r, el, target.x, target.y)
+        } else if (endX != run.px || endY != run.py) {
+            r = layField(say(r, "遠距離攻撃！"), el, endX, endY)
+        } else {
+            r = say(r, "遠距離攻撃！ 壁に阻まれた")
+        }
+        next = next.copy(dungeonRun = r)
+        return endTurn(next, rng, run.px to run.py)
+    }
+
+    /** End-of-turn field effects: standing damage, expiry, and
+     *  enemy ranged cooldowns. */
+    private fun fieldsTick(state: QuestState,
+        rng: Random): QuestState {
+        var next = state
+        var run = next.dungeonRun
+        if (run.fields.isEmpty() && run.enemies.all { it.cool == 0 })
+            return state
+        fun fieldAt(x: Int, y: Int) =
+            run.fields.firstOrNull { it.x == x && it.y == y }
+        for (e in run.enemies.toList()) {
+            if (e.hp <= 0) continue
+            val f = fieldAt(e.x, e.y) ?: continue
+            val dmg = fieldDamage(f.kind, e.foe.element)
+            if (dmg <= 0) continue
+            val hp = (e.hp - dmg).coerceAtLeast(0)
+            run = run.copy(enemies = run.enemies.map {
+                if (it === e) it.copy(hp = hp) else it })
+            next = next.copy(dungeonRun = run)
+            if (hp <= 0) {
+                next = killReward(next, run, e, rng)
+                run = next.dungeonRun
+            }
+        }
+        for (f in run.followers.toList()) {
+            val fld = fieldAt(f.x, f.y) ?: continue
+            val dmg = fieldDamage(fld.kind, f.monster.element)
+            if (dmg <= 0) continue
+            val hp = (f.hp - dmg).coerceAtLeast(0)
+            run = if (hp <= 0) {
+                say(run.copy(followers = run.followers - f),
+                    f.monster.species + " は " + fieldName(fld.kind) +
+                        " で倒れた…")
+            } else {
+                run.copy(followers = run.followers.map {
+                    if (it === f) it.copy(hp = hp) else it })
+            }
+            next = next.copy(dungeonRun = run)
+        }
+        val pf = fieldAt(run.px, run.py)
+        if (pf != null && run.active) {
+            val dmg = fieldDamage(pf.kind, state.companion.element)
+            if (dmg > 0) {
+                val hp = (run.hp - dmg).coerceAtLeast(0)
+                run = say(run.copy(hp = hp),
+                    fieldName(pf.kind) + " のダメージ！ HP-" + dmg)
+                next = next.copy(dungeonRun = run)
+                if (hp <= 0) {
+                    return next.copy(dungeonRun = say(
+                        run.copy(active = false), "やられた… 街に戻った"))
+                }
+            }
+        }
+        run = run.copy(
+            fields = run.fields.map { it.copy(turns = it.turns - 1) }
+                .filter { it.turns > 0 },
+            enemies = run.enemies.map {
+                it.copy(cool = maxOf(0, it.cool - 1)) })
+        return next.copy(dungeonRun = run)
+    }
+
     /** Adds one to the encyclopedia defeat count. Exposed for tests. */
     fun recordKill(state: QuestState, species: String): QuestState =
         state.copy(dexKills = state.dexKills +
@@ -614,6 +790,59 @@ object DungeonRules {
                 }
                 continue
             }
+            // Ranged spit: grass/fire/water foes fire a field orb
+            // at a target 2-3 tiles away in a straight clear line.
+            val orbKind = fieldKindFor(e.foe.element)
+            if (orbKind != null && e.cool == 0 && t.d in 2..3 &&
+                (e.x == t.x || e.y == t.y)) {
+                val clear = (1 until t.d).none { s ->
+                    !walkable(run, e.x + sign(t.x - e.x) * s,
+                        e.y + sign(t.y - e.y) * s)
+                }
+                if (clear) {
+                    val defEl = if (t.idx == -1)
+                        state.companion.element
+                    else run.followers[t.idx].monster.element
+                    val hit = rollHit((e.foe.attack * 0.9).toInt(),
+                        e.foe.element, defEl, rng, canStatus = false,
+                        if (e.foe.maxHp > 0)
+                            e.hp.toDouble() / e.foe.maxHp else 1.0)
+                    if (t.idx == -1) {
+                        val hp = (run.hp - hit.dmg).coerceAtLeast(0)
+                        run = say(run.copy(hp = hp),
+                            e.foe.species + " の遠距離攻撃！ HP-" +
+                                hit.dmg + skillNote(hit.skill))
+                        moved += e.copy(cool = 3)
+                        if (hp <= 0) {
+                            return state.copy(dungeonRun = say(
+                                run.copy(active = false,
+                                    enemies = moved + run.enemies
+                                        .drop(moved.size)),
+                                "やられた… 街に戻った"))
+                        }
+                    } else {
+                        val f = run.followers[t.idx]
+                        val hp = (f.hp - hit.dmg).coerceAtLeast(0)
+                        run = if (hp <= 0) {
+                            say(run.copy(
+                                followers = run.followers - f),
+                                f.monster.species +
+                                    " は倒れた… 街で休んでいる")
+                        } else {
+                            say(run.copy(followers =
+                                run.followers.map {
+                                    if (it === f) it.copy(hp = hp)
+                                    else it
+                                }), e.foe.species + " の遠距離攻撃！ " +
+                                f.monster.species + " に " + hit.dmg +
+                                skillNote(hit.skill))
+                        }
+                        moved += e.copy(cool = 3)
+                    }
+                    run = addField(run, orbKind, t.x, t.y)
+                    continue
+                }
+            }
             var ne = e
             if (t.d <= 7 || rng.nextInt(4) == 0) {
                 val dirs = if (t.d <= 7) {
@@ -651,7 +880,9 @@ object DungeonRules {
         if (!state.dungeonRun.active) return state
         var next = followersAct(state, state.dungeonRun, rng, leaderPrev)
         if (!next.dungeonRun.active) return next
-        return enemiesAct(next, next.dungeonRun, rng)
+        next = enemiesAct(next, next.dungeonRun, rng)
+        if (!next.dungeonRun.active) return next
+        return fieldsTick(next, rng)
     }
 
     private fun strike(state: QuestState, runIn: DungeonRun,
