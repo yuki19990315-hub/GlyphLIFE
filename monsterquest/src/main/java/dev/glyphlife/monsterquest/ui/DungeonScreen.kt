@@ -243,7 +243,6 @@ private fun PanelHeader(index: String, title: String) {
 }
 
 @Composable
-@Composable
 private fun DexPanel(
     state: QuestState, store: MonsterArtworkStore, revision: Int
 ) {
