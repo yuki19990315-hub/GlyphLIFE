@@ -52,7 +52,9 @@ private val DLine = Color(0xFF3A3A3A)
 private val DText = Color(0xFFF5F5F5)
 private val DMuted = Color(0xFF8A8A8A)
 
-private enum class TownPanel { NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX }
+private enum class TownPanel {
+    NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO
+}
 
 /** Main mode: mystery-dungeon field plus town shortcut panels. */
 @Composable
@@ -189,11 +191,11 @@ private fun TownHome(
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth()) {
-            ShortcutCard("05", "挑戦", "塔とアリーナ", false,
-                Modifier.weight(1f)) { onNavigate(QuestTab.CHALLENGE) }
+            ShortcutCard("05", "記録", "最深・ボス討伐・図鑑", false,
+                Modifier.weight(1f)) { panel = TownPanel.RECORDS }
             Spacer(Modifier.width(10.dp))
-            ShortcutCard("06", "相棒ホーム", "相棒と図鑑・合成", false,
-                Modifier.weight(1f)) { onNavigate(QuestTab.HOME) }
+            ShortcutCard("06", "遊び方", "ルールとヒント", false,
+                Modifier.weight(1f)) { panel = TownPanel.HOWTO }
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth()) {
@@ -213,6 +215,8 @@ private fun TownHome(
             TownPanel.ITEM_SHOP -> ItemShopPanel(state, onState)
             TownPanel.WEAPON_SHOP -> WeaponShopPanel(state, onState)
             TownPanel.DEX -> DexPanel(state, store, revision)
+            TownPanel.RECORDS -> RecordsPanel(state)
+            TownPanel.HOWTO -> HowToPanel()
         }
     }
 }
@@ -344,6 +348,55 @@ private fun DexPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecordsPanel(state: QuestState) {
+    Column {
+        Text("エリア別 最深記録", color = DText,
+            style = MaterialTheme.typography.titleSmall)
+        for ((area, label) in listOf(
+            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ")) {
+            Text(label + "　B" + (state.maxDepthByArea[area] ?: 0) + "F",
+                color = DText, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("ボス討伐", color = DText,
+            style = MaterialTheme.typography.titleSmall)
+        for ((_, def) in SpeciesCatalog.BOSSES) {
+            Text(def.name + "　" + (state.dexKills[def.name] ?: 0) + "体",
+                color = DText, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text("総討伐数 " + state.dexKills.values.sum() + "体", color = DText,
+            style = MaterialTheme.typography.bodyMedium)
+        Text("図鑑　発見 " +
+            SpeciesCatalog.all.count { it.name in state.dexSeen } +
+            "/50　仲間 " +
+            SpeciesCatalog.all.count { it.name in state.dexOwned } + "/50",
+            color = DText, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun HowToPanel() {
+    Column {
+        val lines = listOf(
+            "移動は十字キーで1マスずつ。敵も同時に動く",
+            "敵にぶつかると攻撃。倒すと15%で仲間になる",
+            "仲間は後ろについてきて一緒に戦う。敵を倒すと経験値が入り、レベルで強くなる",
+            "エリアごとに出る種が違う。5階ごとに専用ボスが待つ",
+            "図鑑は発見だけだとグレー。仲間にすると詳細と討伐数が見える",
+            "仲間にした種が10種増えるごとにご褒美のお金がもらえる",
+            "B2F到達でアイテム屋、B4F到達で武器屋が開く",
+            "帰還のオーブでいつでも町に戻れる"
+        )
+        for (line in lines) {
+            Text("・" + line, color = DText,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
