@@ -47,6 +47,13 @@ data class FloorEvent(
     val done: Boolean = false
 )
 
+/** A one-shot particle-effect trigger for the UI, produced while
+ *  a turn resolves (explosions, poison ticks, shocks). The UI
+ *  drains the list by identity each time it changes; the model
+ *  clears it at the start of the next player action. [kind] is a
+ *  ParticleFx sprite key. */
+data class FxEvent(val kind: String, val x: Int, val y: Int)
+
 data class DungeonRun(
     val active: Boolean = false,
     /** Exploration area: "cave", "forest" or "ocean". */
@@ -71,11 +78,26 @@ data class DungeonRun(
     val traps: List<FloorTrap> = emptyList(),
     /** The floor's single event NPC, if one was rolled. */
     val event: FloorEvent? = null,
+    /** One-shot effect triggers from the latest action. */
+    val fx: List<FxEvent> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
 )
 
 object DungeonRules {
+    // One-shot effect kinds (ParticleFx sprite keys).
+    const val FX_EXPLOSION = "EXPLOSION"
+    const val FX_POISON = "POISON"
+    const val FX_LIGHTNING = "LIGHTNING"
+
+    /** Empties the one-shot effect mailbox; called at the start
+     *  of every turn-advancing player action so each batch of
+     *  triggers is delivered to the UI exactly once. */
+    private fun drainFx(state: QuestState): QuestState =
+        if (state.dungeonRun.fx.isEmpty()) state
+        else state.copy(dungeonRun =
+            state.dungeonRun.copy(fx = emptyList()))
+
     const val MAX_HP = 100
     const val BAG_CAP = 12
     const val STORAGE_CAP = 40
@@ -806,8 +828,9 @@ object DungeonRules {
      * companion's when solo, and lays that element's field where
      * it lands.
      */
-    fun shoot(state: QuestState,
+    fun shoot(stateIn: QuestState,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         val shooter = run.followers.firstOrNull()?.monster
@@ -871,7 +894,8 @@ object DungeonRules {
     /** Area damage hitting every actor around a centre tile. */
     private fun applyExplosion(state: QuestState, cx: Int, cy: Int,
         radius: Int, dmg: Int, rng: Random): QuestState {
-        var next = state
+        var next = state.copy(dungeonRun = state.dungeonRun.copy(
+            fx = state.dungeonRun.fx + FxEvent(FX_EXPLOSION, cx, cy)))
         var run = next.dungeonRun
         for (e in run.enemies.toList()) {
             if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > radius) continue
@@ -920,7 +944,9 @@ object DungeonRules {
             if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > 2 ||
                 !onWater(e.x, e.y)) continue
             val hp = (e.hp - 15).coerceAtLeast(0)
-            run = run.copy(enemies = run.enemies.map {
+            run = run.copy(
+                fx = run.fx + FxEvent(FX_LIGHTNING, e.x, e.y),
+                enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp,
                     sleep = maxOf(it.sleep, 1)) else it })
             next = next.copy(dungeonRun = run)
@@ -933,6 +959,8 @@ object DungeonRules {
             if (cheb(f.x, f.y, cx, cy) > 2 ||
                 !onWater(f.x, f.y)) continue
             val hp = (f.hp - 15).coerceAtLeast(0)
+            run = run.copy(fx = run.fx +
+                FxEvent(FX_LIGHTNING, f.x, f.y))
             run = if (hp <= 0) {
                 say(run.copy(followers = run.followers - f),
                     f.monster.species + " は倒れた… 街で休んでいる")
@@ -945,7 +973,8 @@ object DungeonRules {
         if (cheb(run.px, run.py, cx, cy) <= 2 &&
             onWater(run.px, run.py)) {
             val hp = (run.hp - 15).coerceAtLeast(0)
-            run = run.copy(hp = hp)
+            run = run.copy(hp = hp, fx = run.fx +
+                FxEvent(FX_LIGHTNING, run.px, run.py))
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 return next.copy(dungeonRun = say(
@@ -1043,11 +1072,15 @@ object DungeonRules {
      *  enemy ranged cooldowns. */
     private fun fieldsTick(state: QuestState,
         rng: Random): QuestState {
+        // Fast path only when the incoming state has nothing to
+        // resolve; checking after resolveReactions instead would
+        // discard a reaction that consumed the last fields.
+        if (state.dungeonRun.fields.isEmpty() &&
+            state.dungeonRun.enemies.all { it.cool == 0 })
+            return state
         var next = resolveReactions(state, rng)
         if (!next.dungeonRun.active) return next
         var run = next.dungeonRun
-        if (run.fields.isEmpty() && run.enemies.all { it.cool == 0 })
-            return state
         fun fieldAt(x: Int, y: Int) =
             run.fields.firstOrNull { it.x == x && it.y == y }
         for (e in run.enemies.toList()) {
@@ -1064,6 +1097,9 @@ object DungeonRules {
                 continue
             }
             val hp = (e.hp - dmg).coerceAtLeast(0)
+            if (f.kind == "POISON" || f.kind == "GAS")
+                run = run.copy(fx = run.fx +
+                    FxEvent(FX_POISON, e.x, e.y))
             run = run.copy(enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp) else it })
             next = next.copy(dungeonRun = run)
@@ -1085,6 +1121,9 @@ object DungeonRules {
                 continue
             }
             val hp = (f.hp - dmg).coerceAtLeast(0)
+            if (fld.kind == "POISON" || fld.kind == "GAS")
+                run = run.copy(fx = run.fx +
+                    FxEvent(FX_POISON, f.x, f.y))
             run = if (hp <= 0) {
                 say(run.copy(followers = run.followers - f),
                     f.monster.species + " は " + fieldName(fld.kind) +
@@ -1104,6 +1143,9 @@ object DungeonRules {
                 next = next.copy(dungeonRun = run)
             } else if (dmg > 0) {
                 val hp = (run.hp - dmg).coerceAtLeast(0)
+                if (pf.kind == "POISON" || pf.kind == "GAS")
+                    run = run.copy(fx = run.fx +
+                        FxEvent(FX_POISON, run.px, run.py))
                 run = say(run.copy(hp = hp),
                     fieldName(pf.kind) + " のダメージ！ HP-" + dmg)
                 next = next.copy(dungeonRun = run)
@@ -1540,8 +1582,9 @@ object DungeonRules {
     }
 
     /** Move one tile (8 directions) or attack the enemy there. */
-    fun step(state: QuestState, dx: Int, dy: Int,
+    fun step(stateIn: QuestState, dx: Int, dy: Int,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active || (dx == 0 && dy == 0)) return state
         if (dx != 0 && dy != 0) return state // 4-direction movement only
@@ -1671,7 +1714,8 @@ object DungeonRules {
     }
 
     /** Attack the enemy in the faced cell (or any adjacent). One turn. */
-    fun attack(state: QuestState, rng: Random = Random.Default): QuestState {
+    fun attack(stateIn: QuestState, rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         val target = run.enemies.firstOrNull {
@@ -1683,14 +1727,16 @@ object DungeonRules {
         return strike(state, run, target, rng)
     }
 
-    fun waitTurn(state: QuestState, rng: Random = Random.Default): QuestState {
+    fun waitTurn(stateIn: QuestState, rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         return endTurn(state, rng, run.px to run.py)
     }
 
-    fun useItem(state: QuestState, kind: String,
+    fun useItem(stateIn: QuestState, kind: String,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active || kind !in state.bagItems) return state
         val bag = state.bagItems.toMutableList().apply { remove(kind) }

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.toArgb
 import dev.glyphlife.monsterquest.pixel.DungeonLight
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import dev.glyphlife.monsterquest.pixel.ItemArt
+import dev.glyphlife.monsterquest.pixel.ParticleFx
 import dev.glyphlife.monsterquest.pixel.TransitionMath
 import dev.glyphlife.monsterquest.pixel.TransitionPattern
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,17 @@ private val DMuted = Color(0xFF8A8A8A)
 private enum class TownPanel {
     NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO
 }
+
+/** A one-shot particle effect playing over a dungeon cell. */
+private data class ActiveFx(
+    val kind: String, val x: Int, val y: Int, val startMs: Long
+)
+
+private fun fxFrameMs(kind: String): Long =
+    if (kind == DungeonRules.FX_LIGHTNING) 50L else 30L
+
+private fun fxDurationMs(kind: String): Long =
+    ParticleFx.frameCount(kind) * fxFrameMs(kind)
 
 /** Main mode: mystery-dungeon field plus town shortcut panels. */
 @Composable
@@ -808,6 +820,44 @@ private fun DungeonField(
         if (e == null || run.px != e.x || run.py != e.y)
             merchantDismissed = false
     }
+    // One-shot particle effects: the model leaves triggers in
+    // run.fx; each new list (by identity) is captured once and
+    // played over the field, then pruned when its frames end.
+    var activeFx by remember { mutableStateOf<List<ActiveFx>>(emptyList()) }
+    var lastFx by remember { mutableStateOf<List<FxEvent>>(emptyList()) }
+    if (run.fx !== lastFx) {
+        lastFx = run.fx
+        if (run.fx.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            activeFx = activeFx + run.fx.map {
+                ActiveFx(it.kind, it.x, it.y, now)
+            }
+        }
+    }
+    var fxNow by remember { mutableStateOf(0L) }
+    LaunchedEffect(activeFx.isNotEmpty()) {
+        while (activeFx.isNotEmpty()) {
+            fxNow = System.currentTimeMillis()
+            activeFx = activeFx.filter {
+                fxNow - it.startMs < fxDurationMs(it.kind)
+            }
+            if (activeFx.isEmpty()) break
+            delay(30)
+        }
+    }
+    val fxBitmaps = remember {
+        listOf(DungeonRules.FX_EXPLOSION, DungeonRules.FX_POISON,
+            DungeonRules.FX_LIGHTNING).associateWith { kind ->
+            (0 until ParticleFx.frameCount(kind)).mapNotNull { fr ->
+                ParticleFx.pixels(kind, fr)?.let { px ->
+                    android.graphics.Bitmap.createBitmap(
+                        px, ParticleFx.SIZE, ParticleFx.SIZE,
+                        android.graphics.Bitmap.Config.ARGB_8888
+                    ).asImageBitmap()
+                }
+            }
+        }
+    }
     val playerWild = remember(state.companion) {
         WildMonster(
             state.companion.id, state.companion.name,
@@ -1199,6 +1249,28 @@ private fun DungeonField(
                     close()
                 }
                 drawPath(path, DRed)
+                // One-shot particle effects play over the actors:
+                // explosions, poison ticks and shocks, drawn at
+                // twice tile size around the trigger cell.
+                for (a in activeFx) {
+                    if (a.x !in camX until camX + vw ||
+                        a.y !in camY until camY + vh) continue
+                    val frames = fxBitmaps[a.kind] ?: continue
+                    if (frames.isEmpty()) continue
+                    val idx = ((fxNow - a.startMs) /
+                        fxFrameMs(a.kind)).toInt()
+                    if (idx !in frames.indices) continue
+                    val s = tilePx * 2f
+                    drawImage(
+                        image = frames[idx],
+                        dstOffset = IntOffset(
+                            (sx(a.x) + tilePx / 2 - s / 2)
+                                .roundToInt(),
+                            (sy(a.y) + tilePx / 2 - s / 2)
+                                .roundToInt()),
+                        dstSize = IntSize(s.toInt(), s.toInt()),
+                        filterQuality = FilterQuality.None)
+                }
                 // Corner brackets.
                 val m = 10f; val l = 22f; val w2 = size.width; val h2 = size.height
                 listOf(
