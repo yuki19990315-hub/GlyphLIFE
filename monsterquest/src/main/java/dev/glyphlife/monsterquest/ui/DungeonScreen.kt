@@ -421,6 +421,9 @@ private fun HowToPanel() {
             "B2F到達でアイテム屋、B4F到達で武器屋が開く",
             "帰還のオーブでいつでも町に戻れる",
             "属性相性: 火→草→水→火、雷は水と草、光と闇はお互い弱点。効果ばつぐんで1.5倍",
+            "遠距離ボタン: 向いている方向に4マスまで玉を撃つ。先頭の仲間の属性で、草=毒の床、火=炎の床、水=水の床が残る",
+            "毒や炎の床に立つと毎ターンダメージ。水の床は周りの毒と炎を浄化する。光の玉も浄化する",
+            "草・火・水の敵も遠距離で玉を撃ってくる。床の色に注意",
             "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)"
         )
         for (line in lines) {
@@ -725,6 +728,19 @@ private fun DungeonField(
                                         y0 + tilePx * 0.55f), strokeWidth = 3.5f)
                     }
                 }
+                for (f in run.fields) {
+                    if (f.x !in camX until camX + vw ||
+                        f.y !in camY until camY + vh) continue
+                    val x0 = sx(f.x); val y0 = sy(f.y)
+                    val col = when (f.kind) {
+                        "POISON" -> Color(0x997C4DFF)
+                        "FIRE" -> Color(0x99FF6D00)
+                        else -> Color(0x9940C4FF)
+                    }
+                    drawRect(col, topLeft = Offset(x0 + 3f, y0 + 3f),
+                        size = androidx.compose.ui.geometry.Size(
+                            tilePx - 6f, tilePx - 6f))
+                }
                 for (item in run.items) {
                     if (item.x !in camX until camX + vw ||
                         item.y !in camY until camY + vh) continue
@@ -877,6 +893,10 @@ private fun DungeonField(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row {
+                    ActionSquare("遠距離", true) {
+                        onState(DungeonRules.shoot(state))
+                    }
+                    Spacer(Modifier.width(10.dp))
                     ActionSquare("バッグ", true) { bagOpen = true }
                 }
             }
