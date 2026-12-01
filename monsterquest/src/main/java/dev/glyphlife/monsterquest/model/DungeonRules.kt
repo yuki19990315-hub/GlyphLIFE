@@ -35,6 +35,18 @@ data class FloorItem(val kind: String, val x: Int, val y: Int)
 
 data class FloorTrap(val kind: String, val x: Int, val y: Int)
 
+/** At most one in-dungeon event per floor: a wandering merchant
+ *  ("MERCHANT", with a rolled [stock] of 3 item kinds) or a lost
+ *  monster waiting for rescue ("RESCUE"). NPCs never move, never
+ *  fight and are never attacked; stepping onto the tile triggers
+ *  the event. [done] retires it. */
+data class FloorEvent(
+    val kind: String, val x: Int, val y: Int,
+    val species: String = "",
+    val stock: List<String> = emptyList(),
+    val done: Boolean = false
+)
+
 data class DungeonRun(
     val active: Boolean = false,
     /** Exploration area: "cave", "forest" or "ocean". */
@@ -57,6 +69,8 @@ data class DungeonRun(
     /** Floor flavour: normal/treasure/spring/poison/house/maze/open. */
     val floorKind: String = "normal",
     val traps: List<FloorTrap> = emptyList(),
+    /** The floor's single event NPC, if one was rolled. */
+    val event: FloorEvent? = null,
     val message: String = "",
     val log: List<String> = emptyList()
 )
@@ -71,11 +85,40 @@ object DungeonRules {
     const val WEAPON_SHOP_DEPTH = 4
     const val RECRUIT_PERCENT = 15
 
+    // ------------------------------------------------ final boss / rare
+
+    /** Every 30th floor hosts the final boss instead of an area
+     *  boss. Defeating it pays out big but never ends the run. */
+    const val FINAL_BOSS_DEPTH = 30
+    const val FINAL_BOSS_HP = 650
+    /** Boss formula evaluated for the final boss: 8 + 30 + 6. */
+    const val FINAL_BOSS_ATK = 44
+    const val FINAL_BOSS_GOLD = 3000
+
+    fun isFinalBossDepth(depth: Int): Boolean =
+        depth > 0 && depth % FINAL_BOSS_DEPTH == 0
+
+    fun isFinalBoss(foe: WildMonster): Boolean =
+        foe.isBoss && foe.species == SpeciesCatalog.FINAL_BOSS.name
+
+    /** Chance (%) that a wild spawn is a rare (shiny) variant:
+     *  stats x1.2, kill gold x3, recruit chance x3. Bosses and
+     *  event NPCs are never rare. */
+    const val RARE_PERCENT = 2
+    const val RARE_RECRUIT_PERCENT = RECRUIT_PERCENT * 3
+
+    /** The merchant's markup: 1.5x the town shop price. */
+    fun merchantPrice(kind: String): Int = itemPrice(kind) * 3 / 2
+
     val ITEM_KINDS = setOf("POTION", "POWER", "WARP", "APPLE", "TORCH")
 
     /** Throwable elemental orbs: they lay fields where they land. */
     val ORB_KINDS = listOf("ORB_FIRE", "ORB_WATER", "ORB_GRASS",
         "ORB_THUNDER", "ORB_LIGHT", "ORB_DARK")
+
+    /** Item kinds the wandering merchant can stock (shop items,
+     *  orbs and the torch). */
+    val MERCHANT_POOL: List<String> = ITEM_KINDS.toList() + ORB_KINDS
 
     fun orbElement(kind: String): String? = when (kind) {
         "ORB_FIRE" -> "火"; "ORB_WATER" -> "水"; "ORB_GRASS" -> "草"
@@ -128,18 +171,31 @@ object DungeonRules {
     /** Armour that heals 1 HP per tile walked. */
     const val HEAL_BOOTS_ID = "step_heal_boots"
 
-    private fun makeFoe(rng: Random, depth: Int, area: String = "cave"): WildMonster {
-        val def = SpeciesCatalog.random(rng, area)
+    /** Builds one wild monster from a species definition. Rare
+     *  specimens get x1.2 HP and ATK (and keep the flag so the
+     *  render path can hue-rotate their palette). */
+    private fun foeOf(def: SpeciesDef, depth: Int, rng: Random,
+        rare: Boolean): WildMonster {
+        val hp = (30 + depth * 7 + def.hpMod).coerceAtLeast(8)
+        val atk = (5 + depth + def.atkMod + rng.nextInt(0, 3))
+            .coerceAtLeast(1)
         return WildMonster(
             id = "dun" + rng.nextInt(1_000_000_000).toString(),
             species = def.name,
             element = def.element,
-            maxHp = (30 + depth * 7 + def.hpMod).coerceAtLeast(8),
-            attack = (5 + depth + def.atkMod + rng.nextInt(0, 3))
-                .coerceAtLeast(1),
+            maxHp = if (rare) (hp * 1.2).toInt() else hp,
+            attack = if (rare) (atk * 1.2).toInt().coerceAtLeast(1)
+                else atk,
             bodyType = def.body.name,
-            designSeed = "forge-v1"
+            designSeed = "forge-v1",
+            rare = rare
         )
+    }
+
+    private fun makeFoe(rng: Random, depth: Int, area: String = "cave"): WildMonster {
+        val def = SpeciesCatalog.random(rng, area)
+        val rare = rng.nextInt(100) < RARE_PERCENT
+        return foeOf(def, depth, rng, rare)
     }
 
     private fun genFloor(depth: Int, rng: Random, area: String = "cave"): DungeonRun {
@@ -251,15 +307,20 @@ object DungeonRules {
             }
         }
         // Boss floor every 5 floors: the area's dedicated boss
-        // guards the stairs room.
+        // guards the stairs room. Every 30th floor the final boss
+        // 深淵の王 takes its place instead, with explicit stats.
         if (depth % 5 == 0) {
-            val def = SpeciesCatalog.bossFor(area)
+            val isFinal = isFinalBossDepth(depth)
+            val def = if (isFinal) SpeciesCatalog.FINAL_BOSS
+                else SpeciesCatalog.bossFor(area)
             val boss = WildMonster(
                 id = "boss" + rng.nextInt(1_000_000_000).toString(),
                 species = def.name,
                 element = def.element,
-                maxHp = 90 + depth * 16 + def.hpMod,
-                attack = (8 + depth + def.atkMod).coerceAtLeast(1),
+                maxHp = if (isFinal) FINAL_BOSS_HP
+                    else 90 + depth * 16 + def.hpMod,
+                attack = if (isFinal) FINAL_BOSS_ATK
+                    else (8 + depth + def.atkMod).coerceAtLeast(1),
                 bodyType = def.body.name,
                 designSeed = "forge-v1",
                 isBoss = true
@@ -274,6 +335,11 @@ object DungeonRules {
             } ?: (goal.cx to goal.cy)
             enemies += DungeonEnemy(boss, boss.maxHp, spot.first, spot.second)
         }
+        // At most one event per floor, rolled before items and
+        // traps so its cell stays clear. Final-boss floors host
+        // no events; ordinary boss floors may.
+        val event = rollEvent(depth, rng, area, freeCell(true, taken))
+        if (event != null) taken += event.x to event.y
         val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP",
             "TORCH", "ORB_GRASS", "ORB_FIRE", "ORB_WATER")
         val itemCount = if (kind == "treasure") rng.nextInt(6, 8)
@@ -315,18 +381,47 @@ object DungeonRules {
             taken += c
             fields += FieldTile("POISON", c.first, c.second, 999)
         }
-        val entry = "B" + depth + "F に降りた" +
+        var entry = "B" + depth + "F に降りた" +
             if (kind != "normal") "。" + floorKindName(kind) + "だ！"
             else ""
+        if (isFinalBossDepth(depth)) entry += "。深淵の王が現れた…！"
+        if (enemies.any { it.foe.rare })
+            entry += " レアな個体だ！キラキラしている"
         return DungeonRun(
             active = true, area = area, depth = depth, grid = grid,
             px = start.cx, py = start.cy,
             enemies = enemies, items = items, traps = traps,
-            fields = fields, floorKind = kind,
+            fields = fields, floorKind = kind, event = event,
             message = entry,
             log = listOf(entry)
         )
     }
+
+    /**
+     * Rolls the floor's single event (merchant ~12%, rescue
+     * ~10%, otherwise none) at [cell]; null when the roll misses,
+     * no far cell is free, or the floor hosts the final boss.
+     * Exposed for tests.
+     */
+    fun rollEvent(depth: Int, rng: Random, area: String,
+        cell: Pair<Int, Int>?): FloorEvent? {
+        if (isFinalBossDepth(depth) || cell == null) return null
+        return when (rng.nextInt(100)) {
+            in 0..11 -> FloorEvent(
+                kind = "MERCHANT", x = cell.first, y = cell.second,
+                species = SpeciesCatalog.random(rng, area).name,
+                stock = MERCHANT_POOL.shuffled(rng).take(3))
+            in 12..21 -> FloorEvent(
+                kind = "RESCUE", x = cell.first, y = cell.second,
+                species = SpeciesCatalog.random(rng, area).name)
+            else -> null
+        }
+    }
+
+    /** Log note appended when a floor holds a rare specimen. */
+    fun rareNote(run: DungeonRun): String =
+        if (run.enemies.any { it.foe.rare })
+            " レアな個体だ！キラキラしている" else ""
 
     fun walkable(run: DungeonRun, x: Int, y: Int): Boolean =
         y in run.grid.indices && x in 0 until MAP_W &&
@@ -356,9 +451,9 @@ object DungeonRules {
         }
         val base = recordDepth(state, area, 1)
         val entry = entryMessage(area) +
-            if (floor.floorKind != "normal")
+            (if (floor.floorKind != "normal")
                 " " + floorKindName(floor.floorKind) + "だ！"
-            else ""
+            else "") + rareNote(floor)
         return base.copy(
             dungeonRun = floor.copy(
                 followers = followers,
@@ -395,13 +490,27 @@ object DungeonRules {
         if (foe.isBoss || state.captures.size >= 100) return state
         if (rng.nextInt(100) >= chancePct) return state
         val member = TalentRules.awaken(foe.copy(isBoss = false))
-        var run = say(runIn,
+        val run = say(runIn,
             foe.species + " が仲間になりたがっている！ 仲間になった")
+        return addMember(state, run, member)
+    }
+
+    /**
+     * Adds [member] to the roster: encyclopedia seen/owned (and
+     * the rare-species record), milestone payouts, and a party /
+     * follower slot when there is room. Shared by recruitment and
+     * rescue events. [runIn] already carries any log lines.
+     */
+    fun addMember(state: QuestState, runIn: DungeonRun,
+        member: WildMonster): QuestState {
+        var run = runIn
         var next = state.copy(
             captures = state.captures + member,
             dungeonRun = run,
-            dexSeen = state.dexSeen + foe.species,
-            dexOwned = state.dexOwned + foe.species
+            dexSeen = state.dexSeen + member.species,
+            dexOwned = state.dexOwned + member.species,
+            dexRare = if (member.rare)
+                state.dexRare + member.species else state.dexRare
         )
         // Encyclopedia milestone: every 10 newly owned species
         // pays out the tiers crossed.
@@ -477,37 +586,77 @@ object DungeonRules {
             else -> ""
         }
 
-    /** The signature skill every monster of an element carries. */
-    fun skillName(element: String): String = when (element) {
-        "火" -> "かえん"
-        "水" -> "いやしのしずく"
-        "草" -> "ねむりごな"
-        "雷" -> "しびれ"
-        "光" -> "きらめき"
-        "闇" -> "あんこく"
-        else -> "なし"
+    /** The two signature skills every monster of an element can
+     *  carry: index 0 is the classic skill, index 1 the alternate.
+     *  Each befriended monster picks one (WildMonster.skillChoice);
+     *  wild enemies always use index 0. */
+    fun skillNames(element: String): List<String> = when (element) {
+        "火" -> listOf("かえん", "ひのこ")
+        "水" -> listOf("いやしのしずく", "つらら")
+        "草" -> listOf("ねむりごな", "つるのムチ")
+        "雷" -> listOf("しびれ", "でんげき")
+        "光" -> listOf("きらめき", "せいなるひかり")
+        "闇" -> listOf("あんこく", "シャドウバイト")
+        else -> listOf("なし")
     }
+
+    fun skillName(element: String, choice: Int = 0): String =
+        skillNames(element).getOrElse(choice) {
+            skillNames(element).first()
+        }
 
     fun skillNote(skill: String?): String =
         if (skill != null) " スキル「" + skill + "」！" else ""
 
-    /** Outcome of one attack roll. */
+    /** Outcome of one attack roll. [layField] asks the caller to
+     *  lay that field kind on the defender's tile (ひのこ). */
     class HitResult(val dmg: Int, val skill: String?,
-        val sleep: Int, val drain: Int)
+        val sleep: Int, val drain: Int,
+        val layField: String? = null)
 
     /**
      * Rolls one attack: element effectiveness, then the attacker's
      * element skill. Status skills (sleep) only apply when the
      * defender is a dungeon enemy ([canStatus]); [attackerHpFrac]
      * drives the darkness skill (stronger while hurt).
+     * [skillChoice] selects which of the element's two signature
+     * skills can roll (0 = classic, 1 = alternate).
      */
     fun rollHit(base: Int, atkEl: String, defEl: String,
         rng: Random, canStatus: Boolean,
-        attackerHpFrac: Double = 1.0): HitResult {
+        attackerHpFrac: Double = 1.0,
+        skillChoice: Int = 0): HitResult {
         var dmg = effDamage(base, atkEl, defEl)
         var skill: String? = null
         var sleep = 0
         var drain = 0
+        var layField: String? = null
+        if (skillChoice == 1) {
+            when (atkEl) {
+                "火" -> if (rng.nextInt(100) < 25) {
+                    dmg = (dmg * 1.2).toInt(); skill = "ひのこ"
+                    layField = "FIRE"
+                }
+                "水" -> if (rng.nextInt(100) < 30) {
+                    dmg = (dmg * 1.5).toInt(); skill = "つらら"
+                }
+                "草" -> if (rng.nextInt(100) < 25) {
+                    dmg = (dmg * 1.4).toInt(); skill = "つるのムチ"
+                }
+                "雷" -> if (rng.nextInt(100) < 25) {
+                    dmg = (dmg * 1.6).toInt(); skill = "でんげき"
+                }
+                "光" -> if (rng.nextInt(100) < 25) {
+                    dmg = (dmg * 1.5).toInt(); skill = "せいなるひかり"
+                }
+                "闇" -> if (rng.nextInt(100) < 30) {
+                    dmg = (dmg * 1.1).toInt(); drain = dmg
+                    skill = "シャドウバイト"
+                }
+            }
+            return HitResult(dmg.coerceAtLeast(1), skill, sleep,
+                drain, layField)
+        }
         when (atkEl) {
             "火" -> if (rng.nextInt(100) < 25) {
                 dmg = (dmg * 1.7).toInt(); skill = "かえん"
@@ -661,8 +810,10 @@ object DungeonRules {
         rng: Random = Random.Default): QuestState {
         val run = state.dungeonRun
         if (!run.active) return state
-        val el = run.followers.firstOrNull()?.monster?.element
-            ?: state.companion.element
+        val shooter = run.followers.firstOrNull()?.monster
+        val el = shooter?.element ?: state.companion.element
+        val choice = shooter?.skillChoice
+            ?: state.companion.skillChoice
         var endX = run.px; var endY = run.py
         var target: DungeonEnemy? = null
         for (s in 1..4) {
@@ -679,7 +830,8 @@ object DungeonRules {
         var r = run
         if (target != null) {
             val hit = rollHit((playerAttack(state) * 0.9).toInt(),
-                el, target.foe.element, rng, canStatus = true)
+                el, target.foe.element, rng, canStatus = true,
+                skillChoice = choice)
             val hp = (target.hp - hit.dmg).coerceAtLeast(0)
             r = r.copy(
                 enemies = r.enemies.map {
@@ -993,6 +1145,8 @@ object DungeonRules {
             bossKills(it) },
         Achievement("boss5", "ボススレイヤー", "ボスを5体倒す", 800, 5) {
             bossKills(it) },
+        Achievement("finalboss1", "深淵の王を倒した", "深淵の王を撃破",
+            2000, 1) { it.finalBossKills },
         Achievement("dex20", "図鑑コレクター", "図鑑20種を仲間に",
             300, 20) { it.dexOwned.size },
         Achievement("dex50", "図鑑マスター", "図鑑50種コンプリート",
@@ -1079,19 +1233,41 @@ object DungeonRules {
 
     private fun killReward(state: QuestState, runIn: DungeonRun,
         target: DungeonEnemy, rng: Random): QuestState {
-        val goldGain = if (target.foe.isBoss) 150 else 30
+        val final = isFinalBoss(target.foe)
+        val goldGain = when {
+            final -> FINAL_BOSS_GOLD
+            target.foe.isBoss -> 150
+            target.foe.rare -> 90 // rare specimens pay triple
+            else -> 30
+        }
+        var runK = runIn
+        // The final boss always drops a prize on its tile.
+        if (final) {
+            val drop = if (rng.nextBoolean()) "POWER"
+                else ORB_KINDS[rng.nextInt(ORB_KINDS.size)]
+            runK = runK.copy(items = runK.items +
+                FloorItem(drop, target.x, target.y))
+        }
         var next = state.copy(
-            dungeonRun = say(runIn,
+            dungeonRun = say(runK,
                 target.foe.species + " を倒した！ +" + goldGain + "G"),
             tapRun = state.tapRun.copy(
                 gold = (state.tapRun.gold + goldGain)
                     .coerceAtMost(999999)
-            )
+            ),
+            finalBossKills = if (final) state.finalBossKills + 1
+                else state.finalBossKills
         )
+        if (final) {
+            next = next.copy(dungeonRun = say(next.dungeonRun,
+                "深淵の王を打ち倒した！ 冒険はまだ続く"))
+        }
         next = recordKill(next, target.foe.species)
         next = awardKillXp(next, next.dungeonRun,
             if (target.foe.isBoss) 3 else 1)
-        next = tryRecruit(next, next.dungeonRun, target.foe, rng)
+        next = tryRecruit(next, next.dungeonRun, target.foe, rng,
+            if (target.foe.rare) RARE_RECRUIT_PERCENT
+            else RECRUIT_PERCENT)
         return next
     }
 
@@ -1111,7 +1287,8 @@ object DungeonRules {
                 val hit = rollHit(f.monster.attack, f.monster.element,
                     foe.foe.element, rng, canStatus = true,
                     if (f.monster.maxHp > 0)
-                        f.hp.toDouble() / f.monster.maxHp else 1.0)
+                        f.hp.toDouble() / f.monster.maxHp else 1.0,
+                    skillChoice = f.monster.skillChoice)
                 val hp = (foe.hp - hit.dmg).coerceAtLeast(0)
                 run = run.copy(
                     enemies = run.enemies.map {
@@ -1130,6 +1307,8 @@ object DungeonRules {
                     foe.foe.species + " に " + hit.dmg +
                     effNote(f.monster.element, foe.foe.element) +
                     skillNote(hit.skill))
+                if (hit.layField != null)
+                    run = addField(run, hit.layField, foe.x, foe.y)
                 next = next.copy(dungeonRun = run)
                 if (hp <= 0) {
                     next = killReward(next, run, foe, rng)
@@ -1337,8 +1516,10 @@ object DungeonRules {
 
     private fun strike(state: QuestState, runIn: DungeonRun,
         target: DungeonEnemy, rng: Random): QuestState {
+        // The leader strikes with the companion's chosen skill.
         val hit = rollHit(playerAttack(state), state.companion.element,
-            target.foe.element, rng, canStatus = true)
+            target.foe.element, rng, canStatus = true,
+            skillChoice = state.companion.skillChoice)
         val hp = (target.hp - hit.dmg).coerceAtLeast(0)
         var run = runIn.copy(
             enemies = runIn.enemies.map {
@@ -1346,6 +1527,8 @@ object DungeonRules {
                     sleep = maxOf(it.sleep, hit.sleep)) else it
             },
             hp = (runIn.hp + hit.drain).coerceAtMost(MAX_HP))
+        if (hit.layField != null)
+            run = addField(run, hit.layField, target.x, target.y)
         run = if (hp <= 0) run
             else say(run, target.foe.species + " に " + hit.dmg +
                 " ダメージ" +
@@ -1434,7 +1617,7 @@ object DungeonRules {
                 px = floor.px, py = floor.py,
                 enemies = floor.enemies, items = floor.items,
                 traps = floor.traps, fields = floor.fields,
-                floorKind = floor.floorKind,
+                floorKind = floor.floorKind, event = floor.event,
                 followers = moved.followers.map {
                     it.copy(x = floor.px, y = floor.py)
                 }
@@ -1443,6 +1626,9 @@ object DungeonRules {
             if (floor.floorKind != "normal")
                 msg += "。" + floorKindName(floor.floorKind) + "だ！"
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
+            if (isFinalBossDepth(descended.depth))
+                msg += "。深淵の王が現れた…！"
+            msg += rareNote(descended)
             if (DungeonLight.isDark(descended.depth))
                 msg += "。暗闇フロアだ…！周りがよく見えない"
             val base = recordDepth(state, descended.area,
@@ -1451,6 +1637,13 @@ object DungeonRules {
                 dungeonRun = say(descended, msg),
                 dexSeen = base.dexSeen + seenOf(descended)
             ))
+        }
+        // A rescue event resolves the moment the leader arrives.
+        val evNow = next.dungeonRun.event
+        if (evNow != null && !evNow.done && evNow.x == tx &&
+            evNow.y == ty && evNow.kind == "RESCUE") {
+            next = resolveRescue(next, rng)
+            return endTurn(next, rng, prev)
         }
         // Item pickup.
         val item = moved.items.firstOrNull { it.x == tx && it.y == ty }
@@ -1613,6 +1806,70 @@ object DungeonRules {
         )
     }
 
+    // ------------------------------------------------------------ events
+
+    /**
+     * Resolves the floor's rescue event: the lost monster thanks
+     * the leader, then — 20% of the time, roster permitting —
+     * joins the party on the spot; otherwise it hands over an
+     * item (bag permitting) or 100-200G, fifty-fifty. Exposed
+     * for tests.
+     */
+    fun resolveRescue(state: QuestState,
+        rng: Random = Random.Default): QuestState {
+        val run = state.dungeonRun
+        val ev = run.event ?: return state
+        if (!run.active || ev.kind != "RESCUE" || ev.done) return state
+        var r = say(run.copy(event = ev.copy(done = true)),
+            ev.species + "「助けてくれてありがとう！」")
+        if (rng.nextInt(100) < 20 && state.captures.size < 100) {
+            val def = SpeciesCatalog.all.firstOrNull {
+                it.name == ev.species }
+            if (def != null) {
+                val member = TalentRules.awaken(
+                    foeOf(def, run.depth, rng, rare = false))
+                r = say(r, ev.species + " が仲間になった！")
+                return addMember(state.copy(dungeonRun = r), r, member)
+            }
+        }
+        if (rng.nextBoolean() && state.bagItems.size < BAG_CAP) {
+            val kinds = listOf("POTION", "APPLE", "POWER", "WARP",
+                "TORCH", "ORB_GRASS", "ORB_FIRE", "ORB_WATER")
+            val kind = kinds[rng.nextInt(kinds.size)]
+            return state.copy(
+                bagItems = state.bagItems + kind,
+                dungeonRun = say(r, "お礼に " + itemLabel(kind) +
+                    " をもらった！"))
+        }
+        val gold = 100 + rng.nextInt(101)
+        return state.copy(
+            tapRun = state.tapRun.copy(gold =
+                (state.tapRun.gold + gold).coerceAtMost(999999)),
+            dungeonRun = say(r, "お礼に " + gold + "G をもらった！"))
+    }
+
+    /**
+     * Buys one item from the wandering merchant at 1.5x the shop
+     * price. One purchase per merchant: it then packs up and
+     * leaves (the event is done). Free actions — no turn passes.
+     */
+    fun buyFromMerchant(state: QuestState, kind: String): QuestState {
+        val run = state.dungeonRun
+        val ev = run.event ?: return state
+        if (!run.active || ev.kind != "MERCHANT" || ev.done)
+            return state
+        if (kind !in ev.stock) return state
+        val price = merchantPrice(kind)
+        if (state.tapRun.gold < price ||
+            state.bagItems.size >= BAG_CAP) return state
+        return state.copy(
+            tapRun = state.tapRun.copy(
+                gold = state.tapRun.gold - price),
+            bagItems = state.bagItems + kind,
+            dungeonRun = say(run.copy(event = ev.copy(done = true)),
+                "行商人「まいどあり！」 " + itemLabel(kind) + " を買った"))
+    }
+
     // ------------------------------------------------------------ town
 
     fun toggleParty(state: QuestState, monsterId: String): QuestState {
@@ -1623,6 +1880,23 @@ object DungeonRules {
             state.copy(partyIds = state.partyIds + monsterId)
         } else state
     }
+
+    /** Switches a befriended monster's chosen signature skill
+     *  (0 <-> 1). The follower on the floor picks the change up
+     *  on the next run, since followers snapshot the roster. */
+    fun toggleSkill(state: QuestState, monsterId: String): QuestState {
+        if (state.captures.none { it.id == monsterId }) return state
+        return state.copy(captures = state.captures.map {
+            if (it.id == monsterId)
+                it.copy(skillChoice = (it.skillChoice + 1) % 2)
+            else it
+        })
+    }
+
+    /** Switches the companion leader's chosen signature skill. */
+    fun toggleCompanionSkill(state: QuestState): QuestState =
+        state.copy(companion = state.companion.copy(
+            skillChoice = (state.companion.skillChoice + 1) % 2))
 
     fun moveToStorage(state: QuestState, kind: String): QuestState {
         if (kind !in state.bagItems ||

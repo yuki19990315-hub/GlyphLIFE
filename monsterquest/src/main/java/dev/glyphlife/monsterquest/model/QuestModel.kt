@@ -13,7 +13,10 @@ data class Companion(
     val glyph: String = "0".repeat(169),
     val importedFromGlyphLife: Boolean = false,
     val extraSkillId:String = "",
-    val statSlots:List<StatSlot> = emptyList()
+    val statSlots:List<StatSlot> = emptyList(),
+    /** Chosen signature skill index (0 or 1) for the leader's own
+     *  attacks in the dungeon; legacy saves default to skill 0. */
+    val skillChoice: Int = 0
 )
 
 data class WildMonster(
@@ -53,7 +56,12 @@ data class WildMonster(
     val artSourceId: String = "",
     /** Blank for legacy monsters; do not guess their original conditions. */
     val originKind: String = "",
-    val originConditions: String = ""
+    val originConditions: String = "",
+    /** Rare (shiny) variant: stronger stats, richer rewards, and a
+     *  hue-rotated palette. Legacy saves default to normal. */
+    val rare: Boolean = false,
+    /** Chosen signature skill index (0 or 1); enemies always use 0. */
+    val skillChoice: Int = 0
 )
 
 /** Only explicit, opt-in featured art families use authored sprites. Blank keeps legacy procedural art. */
@@ -123,6 +131,10 @@ data class QuestState(
     val dexRewardsClaimed: Int = 0,
     /** Per-species defeat counts for the encyclopedia. */
     val dexKills: Map<String, Int> = emptyMap(),
+    /** Species of which a rare (shiny) specimen has been befriended. */
+    val dexRare: Set<String> = emptySet(),
+    /** Times the final boss (深淵の王) has been defeated. */
+    val finalBossKills: Int = 0,
     /** Unlocked achievement ids (see DungeonRules.ACHIEVEMENTS). */
     val achievements: Set<String> = emptySet(),
     /** Total elemental field combos triggered. */

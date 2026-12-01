@@ -43,13 +43,20 @@ fun MonsterStaticSprite(
             ?: dev.glyphlife.monsterquest.pixel.DirectionalSprite
             .transform(master, direction)
         val fitted = GbaMonsterArtStandard.fitWithMargin(directed,9)
-        // Dark-floor lighting replaces every palette colour with
-        // its fixed darker step (no alpha blending).
-        val shaded = if (shadeLevel <= 0) fitted else
+        // Rare specimens get the shiny treatment: the whole
+        // palette hue-rotated by a fixed step.
+        val recolored = if (!monster.rare) fitted else
             dev.glyphlife.monsterquest.pixel.PixelSprite.fromArgb(
                 fitted.width, fitted.height,
+                dev.glyphlife.monsterquest.pixel.RarePalette
+                    .rotatePixels(fitted.pixels()))
+        // Dark-floor lighting replaces every palette colour with
+        // its fixed darker step (no alpha blending).
+        val shaded = if (shadeLevel <= 0) recolored else
+            dev.glyphlife.monsterquest.pixel.PixelSprite.fromArgb(
+                recolored.width, recolored.height,
                 dev.glyphlife.monsterquest.pixel.DungeonLight
-                    .shadePixels(fitted.pixels(), shadeLevel))
+                    .shadePixels(recolored.pixels(), shadeLevel))
         PixelAssetPipeline.toBitmap(shaded).asImageBitmap()
     }
     Image(

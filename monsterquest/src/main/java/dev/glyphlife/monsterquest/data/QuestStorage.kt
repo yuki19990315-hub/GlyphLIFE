@@ -34,7 +34,8 @@ class QuestStorage(context: Context) {
                 level = p.getInt("level"), glyph = p.getString("glyph"),
                 importedFromGlyphLife = p.optBoolean("imported", false),
                 extraSkillId = p.optString("extraSkillId",""),
-                statSlots = readStatSlots(p.optJSONArray("statSlots"))
+                statSlots = readStatSlots(p.optJSONArray("statSlots")),
+                skillChoice = p.optInt("skillChoice", 0).coerceIn(0, 1)
             ).let(TalentRules::awaken)
             val wallsArray = obj.getJSONArray("walls")
             val walls = (0 until wallsArray.length()).map { wallsArray.getInt(it) }.toSet()
@@ -134,6 +135,11 @@ class QuestStorage(context: Context) {
                     (0 until a.length()).map { a.optString(it) }.toSet()
                 } ?: emptySet(),
                 dexRewardsClaimed = obj.optInt("dexRewardsClaimed", 0),
+                dexRare = obj.optJSONArray("dexRare")?.let { a ->
+                    (0 until a.length()).map { a.optString(it) }.toSet()
+                } ?: emptySet(),
+                finalBossKills = obj.optInt("finalBossKills", 0)
+                    .coerceIn(0, 999999),
                 dexKills = obj.optJSONObject("dexKills")?.let { o ->
                     o.keys().asSequence()
                         .associateWith { o.optInt(it, 0) }
@@ -168,7 +174,8 @@ class QuestStorage(context: Context) {
                 .put("level", s.companion.level).put("glyph", s.companion.glyph)
                 .put("imported", s.companion.importedFromGlyphLife)
                 .put("extraSkillId",s.companion.extraSkillId)
-                .put("statSlots",writeStatSlots(s.companion.statSlots)))
+                .put("statSlots",writeStatSlots(s.companion.statSlots))
+                .put("skillChoice",s.companion.skillChoice))
             .put("challenge",writeChallenge(s.challenge))
             .put("roadGearOwned",JSONArray().apply {
                 s.roadGearOwned.filter { RoadGearRules.spec(it)!=null }.sorted()
@@ -219,6 +226,10 @@ class QuestStorage(context: Context) {
                 s.dexSeen.sorted().forEach { put(it) }
             })
             .put("dexRewardsClaimed", s.dexRewardsClaimed)
+            .put("dexRare", JSONArray().apply {
+                s.dexRare.sorted().forEach { put(it) }
+            })
+            .put("finalBossKills", s.finalBossKills)
             .put("dexKills", JSONObject().apply {
                 s.dexKills.forEach { (k, v) -> put(k, v) }
             })
@@ -505,6 +516,7 @@ class QuestStorage(context: Context) {
         .put("maxHp", w.maxHp).put("attack", w.attack)
         .put("description", w.description).put("pixels", w.pixels)
         .put("isBoss", w.isBoss)
+        .put("rare", w.rare).put("skillChoice", w.skillChoice)
         .put("bodyType", w.bodyType).put("stage", w.stage)
         .put("level",w.level).put("xp",w.xp).put("victories",w.victories)
         .put("extraSkillId",w.extraSkillId)
@@ -532,6 +544,8 @@ class QuestStorage(context: Context) {
         description = o.optString("description", "").take(160),
         pixels = o.optString("pixels", "").take(169),
         isBoss = o.optBoolean("isBoss", false),
+        rare = o.optBoolean("rare", false),
+        skillChoice = o.optInt("skillChoice", 0).coerceIn(0, 1),
         bodyType = o.optString("bodyType", "").take(32),
         stage = o.optInt("stage", 1).coerceIn(1, 3),
         level = o.optInt("level",1).coerceIn(1,GrowthRules.LEVEL_CAP),
