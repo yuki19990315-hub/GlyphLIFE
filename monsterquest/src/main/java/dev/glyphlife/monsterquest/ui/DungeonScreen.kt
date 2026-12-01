@@ -1,5 +1,7 @@
 package dev.glyphlife.monsterquest.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -38,6 +40,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import dev.glyphlife.monsterquest.pixel.ItemArt
+import dev.glyphlife.monsterquest.pixel.TransitionMath
+import dev.glyphlife.monsterquest.pixel.TransitionPattern
 import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
@@ -63,10 +67,93 @@ fun DungeonScreen(
     onState: (QuestState) -> Unit,
     onNavigate: (QuestTab) -> Unit = {}
 ) {
-    if (state.dungeonRun.active) {
-        DungeonField(state, store, revision, onState)
-    } else {
-        TownHome(state, store, revision, onState, onNavigate)
+    var transition by remember {
+        mutableStateOf<Pair<TransitionPattern, QuestState>?>(null)
+    }
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // Big screen changes get a dot-matrix wipe: entering a dungeon,
+    // moving to the next floor, and returning to town. The state swap
+    // happens at full cover so the seam is never visible, and input
+    // is dropped while the wipe runs.
+    fun handleState(next: QuestState) {
+        if (transition != null) return
+        val now = state.dungeonRun
+        val dest = next.dungeonRun
+        val pattern = when {
+            !now.active && dest.active -> TransitionPattern.DIAMOND
+            now.active && !dest.active -> TransitionPattern.IRIS
+            now.active && dest.depth > now.depth ->
+                if (dest.depth % 5 == 0) TransitionPattern.BLINDS
+                else TransitionPattern.CLOCK
+            else -> null
+        }
+        if (pattern == null) {
+            onState(next)
+            return
+        }
+        transition = pattern to next
+        scope.launch {
+            progress.snapTo(0f)
+            progress.animateTo(1f,
+                tween(400, easing = FastOutSlowInEasing))
+            onState(next)
+            progress.animateTo(0f,
+                tween(400, easing = FastOutSlowInEasing))
+            transition = null
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (state.dungeonRun.active) {
+            DungeonField(state, store, revision) { handleState(it) }
+        } else {
+            TownHome(state, store, revision,
+                { handleState(it) }, onNavigate)
+        }
+        transition?.let { (pattern, _) ->
+            TransitionOverlay(pattern, progress.value)
+        }
+    }
+}
+
+/**
+ * Full-screen dot wipe. The canvas is split into coarse cells; each
+ * cell fills once the animation progress reaches the threshold its
+ * pattern assigns to its position. Drawn on top of everything and
+ * consumes all touches, so input is ignored during a transition.
+ */
+@Composable
+private fun TransitionOverlay(
+    pattern: TransitionPattern, progress: Float
+) {
+    Canvas(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            }
+        }
+    ) {
+        val cell = 14.dp.toPx()
+        val cols = (size.width / cell).toInt() + 1
+        val rows = (size.height / cell).toInt() + 1
+        val half = maxOf(size.width, size.height) / 2f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val inset = cell * 0.12f
+        val dotSize = Size(cell - inset * 2, cell - inset * 2)
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val nx = (c * cell + cell / 2f - cx) / half
+                val ny = (r * cell + cell / 2f - cy) / half
+                if (!TransitionMath.filled(pattern, nx, ny, progress))
+                    continue
+                drawRect(Color(0xFF0A0A0A),
+                    topLeft = Offset(c * cell + inset, r * cell + inset),
+                    size = dotSize)
+            }
+        }
     }
 }
 
