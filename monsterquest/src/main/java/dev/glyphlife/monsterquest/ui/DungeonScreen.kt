@@ -426,6 +426,8 @@ private fun HowToPanel() {
             "草・火・水の敵も遠距離で玉を撃ってくる。床の色に注意",
             "属性コンボ: 火+水=水蒸気爆発、毒+火=ガス(水で消えない)、毒+水=バラのトゲ、草+火=火柱、ガス+火=大爆発、雷+水=感電",
             "闇は他の属性と相殺する。闇の床は闇属性を回復し他を蝕む。毒を重ねると周りに広がる",
+            "フロアは毎回違う: 宝物(金塊+80G)、泉(立つと回復)、毒沼、モンスターハウス、迷路、大広間が出る",
+            "金のダイヤは祭壇。踏むと祝福(回復/攻撃+2/全回復)が受けられる",
             "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)"
         )
         for (line in lines) {
@@ -740,11 +742,27 @@ private fun DungeonField(
                         "GAS" -> Color(0x999CB86B)
                         "THORN" -> Color(0x99E0407A)
                         "DARK" -> Color(0xAA3A2060)
+                        "SPRING" -> Color(0x9966FFC2)
                         else -> Color(0x9940C4FF)
                     }
                     drawRect(col, topLeft = Offset(x0 + 3f, y0 + 3f),
                         size = androidx.compose.ui.geometry.Size(
                             tilePx - 6f, tilePx - 6f))
+                }
+                for (t in run.traps) {
+                    if (t.kind != "ALTAR") continue
+                    if (t.x !in camX until camX + vw ||
+                        t.y !in camY until camY + vh) continue
+                    val cx0 = sx(t.x) + tilePx / 2
+                    val cy0 = sy(t.y) + tilePx / 2
+                    val r = tilePx * 0.3f
+                    val path = androidx.compose.ui.graphics.Path()
+                    path.moveTo(cx0, cy0 - r)
+                    path.lineTo(cx0 + r, cy0)
+                    path.lineTo(cx0, cy0 + r)
+                    path.lineTo(cx0 - r, cy0)
+                    path.close()
+                    drawPath(path, Color(0xFFFFC107))
                 }
                 for (item in run.items) {
                     if (item.x !in camX until camX + vw ||
@@ -763,6 +781,11 @@ private fun DungeonField(
                                 (y0 + (tilePx - s) / 2).roundToInt()),
                             dstSize = IntSize(s.toInt(), s.toInt()),
                             filterQuality = FilterQuality.None)
+                    } else if (item.kind == "GOLD") {
+                        drawCircle(Color(0xFFFFC107),
+                            radius = tilePx * 0.22f,
+                            center = Offset(
+                                x0 + tilePx / 2, y0 + tilePx / 2))
                     } else {
                         drawCircle(Color(0xFFF5F5F5),
                             radius = tilePx * 0.2f,
