@@ -143,6 +143,9 @@ class QuestStorage(context: Context) {
                     (0 until a.length()).map { a.optString(it) }.toSet()
                 } ?: emptySet(),
                 comboCount = obj.optInt("comboCount", 0).coerceIn(0, 999999),
+                dungeonRun = DungeonRun(
+                    torchTurns = obj.optInt("torchTurns", 0)
+                        .coerceIn(0, 999)),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
@@ -207,6 +210,7 @@ class QuestStorage(context: Context) {
             .put("storageItems", JSONArray().apply {
                 s.storageItems.forEach { put(it) }
             })
+            .put("torchTurns", s.dungeonRun.torchTurns)
             .put("maxDepth", s.maxDepth)
             .put("maxDepthByArea", JSONObject().apply {
                 s.maxDepthByArea.forEach { (k, v) -> put(k, v) }
