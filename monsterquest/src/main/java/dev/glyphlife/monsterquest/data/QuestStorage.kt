@@ -124,8 +124,8 @@ class QuestStorage(context: Context) {
                 } ?: emptySet(),
                 dexOwned = obj.optJSONArray("dexOwned")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }.toSet()
-                dexRewardsClaimed = obj.optInt("dexRewardsClaimed", 0),
                 } ?: emptySet(),
+                dexRewardsClaimed = obj.optInt("dexRewardsClaimed", 0),
                 catalog = obj.optJSONArray("catalog")?.let { known ->
                     (0 until known.length()).mapNotNull { index ->
                         runCatching { wildFromJson(known.getJSONObject(index)) }.getOrNull()
