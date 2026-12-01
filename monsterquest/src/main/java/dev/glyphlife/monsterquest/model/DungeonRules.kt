@@ -27,6 +27,8 @@ data class FloorTrap(val kind: String, val x: Int, val y: Int)
 
 data class DungeonRun(
     val active: Boolean = false,
+    /** Exploration area: "cave", "forest" or "ocean". */
+    val area: String = "cave",
     val depth: Int = 1,
     val grid: List<String> = emptyList(),
     val px: Int = 1,
@@ -91,8 +93,8 @@ object DungeonRules {
     /** Armour that heals 1 HP per tile walked. */
     const val HEAL_BOOTS_ID = "step_heal_boots"
 
-    private fun makeFoe(rng: Random, depth: Int): WildMonster {
-        val def = SpeciesCatalog.random(rng)
+    private fun makeFoe(rng: Random, depth: Int, area: String = "cave"): WildMonster {
+        val def = SpeciesCatalog.random(rng, area)
         return WildMonster(
             id = "dun" + rng.nextInt(1_000_000_000).toString(),
             species = def.name,
@@ -105,7 +107,7 @@ object DungeonRules {
         )
     }
 
-    private fun genFloor(depth: Int, rng: Random): DungeonRun {
+    private fun genFloor(depth: Int, rng: Random, area: String = "cave"): DungeonRun {
         val g = Array(MAP_H) { CharArray(MAP_W) { '#' } }
         data class Room(val x: Int, val y: Int, val w: Int, val h: Int) {
             val cx get() = x + w / 2
@@ -163,12 +165,12 @@ object DungeonRules {
         val enemies = (0 until (3 + depth).coerceAtMost(8)).mapNotNull {
             val c = freeCell(true, taken) ?: return@mapNotNull null
             taken += c
-            val foe = makeFoe(rng, depth)
+            val foe = makeFoe(rng, depth, area)
             DungeonEnemy(foe, foe.maxHp, c.first, c.second)
         }.toMutableList()
         // Boss floor every 5 floors: a big foe guards the stairs room.
         if (depth % 5 == 0) {
-            val base = makeFoe(rng, depth)
+            val base = makeFoe(rng, depth, area)
             val boss = base.copy(
                 maxHp = base.maxHp * 3, attack = base.attack + 4,
                 isBoss = true, species = "ボス" + base.species
@@ -196,7 +198,7 @@ object DungeonRules {
                 c.first, c.second)
         }
         return DungeonRun(
-            active = true, depth = depth, grid = grid,
+            active = true, area = area, depth = depth, grid = grid,
             px = start.cx, py = start.cy,
             enemies = enemies, items = items, traps = traps,
             message = "B" + depth + "F に降りた",
@@ -215,8 +217,8 @@ object DungeonRules {
     private fun manh(x0: Int, y0: Int, x1: Int, y1: Int): Int =
         abs(x0 - x1) + abs(y0 - y1)
 
-    fun start(state: QuestState, rng: Random = Random.Default): QuestState {
-        val floor = genFloor(1, rng)
+    fun start(state: QuestState, rng: Random = Random.Default, area: String = "cave"): QuestState {
+        val floor = genFloor(1, rng, area)
         // Party members follow the leader onto the field.
         val spots = listOf(
             floor.px - 1 to floor.py, floor.px + 1 to floor.py,
@@ -233,11 +235,17 @@ object DungeonRules {
         return state.copy(
             dungeonRun = floor.copy(
                 followers = followers,
-                message = "ダンジョンに入った！ 階段（▼）を探そう",
-                log = listOf("ダンジョンに入った！ 階段（▼）を探そう")
+                message = entryMessage(area),
+                log = listOf(entryMessage(area))
             ),
             maxDepth = maxOf(state.maxDepth, 1)
         )
+    }
+
+    private fun entryMessage(area: String): String = when (area) {
+        "forest" -> "もりに入った！ 階段（▼）を探そう"
+        "ocean" -> "うみに入った！ 階段（▼）を探そう"
+        else -> "ダンジョンに入った！ 階段（▼）を探そう"
     }
 
     // ------------------------------------------------------------ turns
@@ -488,7 +496,7 @@ object DungeonRules {
         }
         // Stairs: descend (no enemy turn on the new floor).
         if (moved.grid[ty][tx] == '>') {
-            val floor = genFloor(moved.depth + 1, rng)
+            val floor = genFloor(moved.depth + 1, rng, moved.area)
             val descended = moved.copy(
                 depth = moved.depth + 1, grid = floor.grid,
                 px = floor.px, py = floor.py,

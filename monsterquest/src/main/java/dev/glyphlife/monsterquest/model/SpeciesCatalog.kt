@@ -77,4 +77,32 @@ object SpeciesCatalog {
 
     fun random(rng: kotlin.random.Random): SpeciesDef =
         all[rng.nextInt(all.size)]
+
+    /** Species living in the forest area: plants, insects and
+     *  woodland animals. */
+    private val FOREST_NAMES = setOf(
+        "サボテン", "ヒマワリ", "チューリップ", "キノコ", "バラ",
+        "タケノコ", "カボチャ", "モモ",
+        "チョウ", "ハチ", "カブトムシ", "クモ", "サソリ", "コウモリ",
+        "ネコ", "イヌ", "ウサギ", "クマ", "トラ", "オオカミ",
+        "キツネ", "パンダ", "コアラ", "ヘビ", "フクロウ", "カラス",
+        "ワシ", "カエル")
+
+    /** Species living in the ocean area: water creatures. */
+    private val OCEAN_NAMES = setOf(
+        "ペンギン", "アザラシ", "カメ", "タコ", "サメ", "カエル",
+        "スライム")
+
+    /** The species pool for an exploration area. The cave keeps
+     *  the full catalogue. */
+    fun pool(area: String): List<SpeciesDef> = when (area) {
+        "forest" -> all.filter { it.name in FOREST_NAMES }
+        "ocean" -> all.filter { it.name in OCEAN_NAMES }
+        else -> all
+    }
+
+    fun random(rng: kotlin.random.Random, area: String): SpeciesDef {
+        val p = pool(area)
+        return p[rng.nextInt(p.size)]
+    }
 }
