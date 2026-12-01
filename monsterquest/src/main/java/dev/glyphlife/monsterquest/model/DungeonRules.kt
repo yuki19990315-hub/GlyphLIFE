@@ -1,5 +1,6 @@
 package dev.glyphlife.monsterquest.model
 
+import dev.glyphlife.monsterquest.pixel.DungeonLight
 import dev.glyphlife.monsterquest.pixel.MonsterBodyType
 import java.util.UUID
 import kotlin.math.abs
@@ -46,6 +47,9 @@ data class DungeonRun(
     val faceY: Int = 1,
     val hp: Int = DungeonRules.MAX_HP,
     val attackBonus: Int = 0,
+    /** Turns of torchlight left (widens the light radius on
+     *  dark floors). */
+    val torchTurns: Int = 0,
     val enemies: List<DungeonEnemy> = emptyList(),
     val followers: List<DungeonFollower> = emptyList(),
     val items: List<FloorItem> = emptyList(),
@@ -67,7 +71,7 @@ object DungeonRules {
     const val WEAPON_SHOP_DEPTH = 4
     const val RECRUIT_PERCENT = 15
 
-    val ITEM_KINDS = setOf("POTION", "POWER", "WARP", "APPLE")
+    val ITEM_KINDS = setOf("POTION", "POWER", "WARP", "APPLE", "TORCH")
 
     /** Throwable elemental orbs: they lay fields where they land. */
     val ORB_KINDS = listOf("ORB_FIRE", "ORB_WATER", "ORB_GRASS",
@@ -84,6 +88,7 @@ object DungeonRules {
         "POWER" -> "ちからのタネ"
         "WARP" -> "帰還のオーブ"
         "APPLE" -> "リンゴ"
+        "TORCH" -> "たいまつ"
         "ORB_FIRE" -> "ほのおの玉"
         "ORB_WATER" -> "みずの玉"
         "ORB_GRASS" -> "くさの玉"
@@ -99,6 +104,7 @@ object DungeonRules {
         "POWER" -> 80
         "WARP" -> 50
         "APPLE" -> 20
+        "TORCH" -> 80
         else -> 0
     }
 
@@ -269,7 +275,7 @@ object DungeonRules {
             enemies += DungeonEnemy(boss, boss.maxHp, spot.first, spot.second)
         }
         val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP",
-            "ORB_GRASS", "ORB_FIRE", "ORB_WATER")
+            "TORCH", "ORB_GRASS", "ORB_FIRE", "ORB_WATER")
         val itemCount = if (kind == "treasure") rng.nextInt(6, 8)
             else rng.nextInt(2, 4)
         val items = (0 until itemCount).mapNotNull {
@@ -1315,7 +1321,18 @@ object DungeonRules {
         if (!next.dungeonRun.active) return next
         next = enemiesAct(next, next.dungeonRun, rng)
         if (!next.dungeonRun.active) return next
-        return checkAchievements(fieldsTick(next, rng))
+        var out = checkAchievements(fieldsTick(next, rng))
+        // A lit torch burns down one turn per action.
+        if (out.dungeonRun.active && out.dungeonRun.torchTurns > 0) {
+            val left = out.dungeonRun.torchTurns - 1
+            out = out.copy(dungeonRun =
+                out.dungeonRun.copy(torchTurns = left))
+            if (left == 0) {
+                out = out.copy(dungeonRun = say(out.dungeonRun,
+                    "たいまつが燃え尽きた…"))
+            }
+        }
+        return out
     }
 
     private fun strike(state: QuestState, runIn: DungeonRun,
@@ -1426,6 +1443,8 @@ object DungeonRules {
             if (floor.floorKind != "normal")
                 msg += "。" + floorKindName(floor.floorKind) + "だ！"
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
+            if (DungeonLight.isDark(descended.depth))
+                msg += "。暗闇フロアだ…！周りがよく見えない"
             val base = recordDepth(state, descended.area,
                 descended.depth)
             return checkAchievements(base.copy(
@@ -1512,6 +1531,15 @@ object DungeonRules {
                         "ちからのタネ！ この冒険中 攻撃+3")
                 )
                 endTurn(buffed, rng, run.px to run.py)
+            }
+            "TORCH" -> {
+                val lit = base.copy(
+                    dungeonRun = say(
+                        run.copy(
+                            torchTurns = DungeonLight.TORCH_TURNS),
+                        "たいまつに火をつけた！ 明るくなった")
+                )
+                endTurn(lit, rng, run.px to run.py)
             }
             else -> {
                 val el = orbElement(kind)

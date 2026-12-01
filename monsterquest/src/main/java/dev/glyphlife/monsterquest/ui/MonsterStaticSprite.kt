@@ -25,9 +25,11 @@ fun MonsterStaticSprite(
     direction: dev.glyphlife.monsterquest.pixel.SpriteDir =
         dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN,
     /** Render desaturated (encyclopedia: seen but not yet befriended). */
-    gray: Boolean = false
+    gray: Boolean = false,
+    /** Palette shade step for dark floors (0 = full bright). */
+    shadeLevel: Int = 0
 ) {
-    val sprite = remember(monster, store, revision, direction) {
+    val sprite = remember(monster, store, revision, direction, shadeLevel) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
         // Species with authored art use their own directional views:
         // the generic DirectionalSprite morph shifts face details
@@ -40,9 +42,15 @@ fun MonsterStaticSprite(
         val directed = handDir
             ?: dev.glyphlife.monsterquest.pixel.DirectionalSprite
             .transform(master, direction)
-        PixelAssetPipeline.toBitmap(
-            GbaMonsterArtStandard.fitWithMargin(directed,9)
-        ).asImageBitmap()
+        val fitted = GbaMonsterArtStandard.fitWithMargin(directed,9)
+        // Dark-floor lighting replaces every palette colour with
+        // its fixed darker step (no alpha blending).
+        val shaded = if (shadeLevel <= 0) fitted else
+            dev.glyphlife.monsterquest.pixel.PixelSprite.fromArgb(
+                fitted.width, fitted.height,
+                dev.glyphlife.monsterquest.pixel.DungeonLight
+                    .shadePixels(fitted.pixels(), shadeLevel))
+        PixelAssetPipeline.toBitmap(shaded).asImageBitmap()
     }
     Image(
         bitmap = sprite,

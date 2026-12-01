@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import dev.glyphlife.monsterquest.pixel.DungeonLight
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import dev.glyphlife.monsterquest.pixel.ItemArt
 import dev.glyphlife.monsterquest.pixel.TransitionMath
@@ -531,7 +533,9 @@ private fun HowToPanel() {
             "フロアは毎回違う: 宝物(金塊+80G)、泉(立つと回復)、毒沼、モンスターハウス、迷路、大広間が出る",
             "金のダイヤは祭壇。踏むと祝福(回復/攻撃+2/全回復)が受けられる",
             "属性玉は投げると着弾点にその属性の床ができる。店で60G、フロアにも落ちてる",
-            "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)"
+            "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)",
+            "B10Fからは暗闇フロア。自分の周りしかよく見えない。階段はうっすら見える",
+            "たいまつを使うと30ターン視界が広がる。店で80G、フロアにも落ちてる"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -645,7 +649,7 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
 private fun ItemShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
     Column {
         PanelHeader("03", "アイテム屋")
-        for (kind in listOf("APPLE", "POTION", "WARP", "POWER") +
+        for (kind in listOf("APPLE", "POTION", "WARP", "POWER", "TORCH") +
             DungeonRules.ORB_KINDS) {
             val price = DungeonRules.itemPrice(kind)
             Row(
@@ -729,6 +733,10 @@ private fun DungeonField(
             label = "pulse").value
     // Deeper floors stain the walls toward dark red.
     val depthT = ((run.depth - 1) / 9f).coerceIn(0f, 1f)
+    // Floors at B10F+ are dark: palette-step lighting around the
+    // player, widened while a torch burns.
+    val dark = DungeonLight.isDark(run.depth)
+    val lightRadius = DungeonLight.radius(run.torchTurns)
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -752,6 +760,14 @@ private fun DungeonField(
                 Spacer(Modifier.height(4.dp))
                 DotText("BAG " + state.bagItems.size + "/" +
                     DungeonRules.BAG_CAP, dot = 1.9.dp, color = DMuted)
+                if (run.torchTurns > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    DotText("TORCH " + run.torchTurns, dot = 1.9.dp,
+                        color = Color(0xFFFFB300))
+                } else if (dark) {
+                    Spacer(Modifier.height(4.dp))
+                    DotText("DARK", dot = 1.9.dp, color = DMuted)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -786,10 +802,41 @@ private fun DungeonField(
                     }
                 }.toMap()
             }
-            val mapBitmap = remember(run.grid, depthT, run.depth, run.area) {
+            // Palette-shaded icon variants for dark floors.
+            fun shadedItemBitmaps(level: Int) =
+                (DungeonRules.ITEM_KINDS +
+                    DungeonRules.ORB_KINDS).mapNotNull { kind ->
+                    ItemArt.pixels(kind)?.let { px ->
+                        kind to android.graphics.Bitmap.createBitmap(
+                            DungeonLight.shadePixels(px, level), 64, 64,
+                            android.graphics.Bitmap.Config.ARGB_8888
+                        ).asImageBitmap()
+                    }
+                }.toMap()
+            val itemBitmapsL1 = remember(dark) {
+                if (dark) shadedItemBitmaps(1) else emptyMap()
+            }
+            val itemBitmapsL2 = remember(dark) {
+                if (dark) shadedItemBitmaps(2) else emptyMap()
+            }
+            val mapPixels = remember(run.grid, depthT, run.depth, run.area) {
+                DungeonTiles.renderMap(run.grid, depthT, run.depth, run.area)
+            }
+            val mapShaded = remember(mapPixels, dark) {
+                if (dark) DungeonLight.shadePixels(mapPixels, 1) to
+                    DungeonLight.shadePixels(mapPixels, 2)
+                else null
+            }
+            val mapBitmap = remember(mapPixels, mapShaded, dark,
+                run.px, run.py, lightRadius) {
                 val cell = DungeonTiles.CELL
+                val px = if (dark && mapShaded != null)
+                    DungeonLight.composite(mapPixels, mapShaded.first,
+                        mapShaded.second, run.grid, cell,
+                        run.px, run.py, lightRadius)
+                    else mapPixels
                 android.graphics.Bitmap.createBitmap(
-                    DungeonTiles.renderMap(run.grid, depthT, run.depth, run.area),
+                    px,
                     DungeonRules.MAP_W * cell,
                     DungeonRules.MAP_H * cell,
                     android.graphics.Bitmap.Config.ARGB_8888
@@ -841,7 +888,7 @@ private fun DungeonField(
                     if (f.x !in camX until camX + vw ||
                         f.y !in camY until camY + vh) continue
                     val x0 = sx(f.x); val y0 = sy(f.y)
-                    val col = when (f.kind) {
+                    val baseCol = when (f.kind) {
                         "POISON" -> Color(0x997C4DFF)
                         "FIRE" -> Color(0x99FF6D00)
                         "GAS" -> Color(0x999CB86B)
@@ -850,6 +897,12 @@ private fun DungeonField(
                         "SPRING" -> Color(0x9966FFC2)
                         else -> Color(0x9940C4FF)
                     }
+                    // Dark floors shade the field colour by its
+                    // light level (hue kept, just darker).
+                    val col = if (dark) Color(DungeonLight.shade(
+                        baseCol.toArgb(), DungeonLight.level(
+                            f.x - run.px, f.y - run.py, lightRadius)))
+                        else baseCol
                     drawRect(col, topLeft = Offset(x0 + 3f, y0 + 3f),
                         size = androidx.compose.ui.geometry.Size(
                             tilePx - 6f, tilePx - 6f))
@@ -867,16 +920,29 @@ private fun DungeonField(
                     path.lineTo(cx0, cy0 + r)
                     path.lineTo(cx0 - r, cy0)
                     path.close()
-                    drawPath(path, Color(0xFFFFC107))
+                    drawPath(path, if (dark) Color(DungeonLight.shade(
+                        0xFFFFC107.toInt(), DungeonLight.level(
+                            t.x - run.px, t.y - run.py, lightRadius)))
+                        else Color(0xFFFFC107))
                 }
                 for (item in run.items) {
                     if (item.x !in camX until camX + vw ||
                         item.y !in camY until camY + vh) continue
                     val x0 = sx(item.x); val y0 = sy(item.y)
-                    drawCircle(Color(0x22FFFFFF), radius = tilePx * 0.48f,
+                    val ilv = if (dark) DungeonLight.level(
+                        item.x - run.px, item.y - run.py, lightRadius)
+                        else 0
+                    drawCircle(
+                        if (ilv == 0) Color(0x22FFFFFF)
+                        else Color(DungeonLight.shade(0x22FFFFFF, ilv)),
+                        radius = tilePx * 0.48f,
                         center = Offset(
                             x0 + tilePx / 2, y0 + tilePx / 2))
-                    val bmp = itemBitmaps[item.kind]
+                    val bmp = when (ilv) {
+                        1 -> itemBitmapsL1[item.kind]
+                        2 -> itemBitmapsL2[item.kind]
+                        else -> itemBitmaps[item.kind]
+                    }
                     if (bmp != null) {
                         val s = tilePx * 0.66f
                         drawImage(
@@ -887,12 +953,18 @@ private fun DungeonField(
                             dstSize = IntSize(s.toInt(), s.toInt()),
                             filterQuality = FilterQuality.None)
                     } else if (item.kind == "GOLD") {
-                        drawCircle(Color(0xFFFFC107),
+                        drawCircle(
+                            if (ilv == 0) Color(0xFFFFC107)
+                            else Color(DungeonLight.shade(
+                                0xFFFFC107.toInt(), ilv)),
                             radius = tilePx * 0.22f,
                             center = Offset(
                                 x0 + tilePx / 2, y0 + tilePx / 2))
                     } else {
-                        drawCircle(Color(0xFFF5F5F5),
+                        drawCircle(
+                            if (ilv == 0) Color(0xFFF5F5F5)
+                            else Color(DungeonLight.shade(
+                                0xFFF5F5F5.toInt(), ilv)),
                             radius = tilePx * 0.2f,
                             center = Offset(
                                 x0 + tilePx / 2, y0 + tilePx / 2),
@@ -913,7 +985,9 @@ private fun DungeonField(
                             (sy(e.y) - tilePx * (escale - 1f) / 2)
                                 .roundToInt())
                     }, store, revision,
-                    direction = dirOf(run.px - e.x, run.py - e.y))
+                    direction = dirOf(run.px - e.x, run.py - e.y),
+                    shadeLevel = if (dark) DungeonLight.level(
+                        e.x - run.px, e.y - run.py, lightRadius) else 0)
             }
             for (f in run.followers) {
                 if (f.hp <= 0) continue
@@ -924,7 +998,9 @@ private fun DungeonField(
                         IntOffset((sx(f.x) - tilePx * 0.15f).roundToInt(),
                             (sy(f.y) - tilePx * 0.15f).roundToInt())
                     }, store, revision,
-                    direction = dirOf(run.px - f.x, run.py - f.y))
+                    direction = dirOf(run.px - f.x, run.py - f.y),
+                    shadeLevel = if (dark) DungeonLight.level(
+                        f.x - run.px, f.y - run.py, lightRadius) else 0)
             }
             MonsterStaticSprite(playerWild,
                 Modifier.size(tileDp * 1.45f).offset {
