@@ -290,6 +290,47 @@ object DungeonRules {
         return next
     }
 
+    /** XP each follower on the floor earns per kill. */
+    fun killXp(depth: Int): Int = 12 + depth * 3
+
+    /** Grants kill XP to the run's followers. Level-ups are
+     *  permanent: HP +4 and ATK +1 per level (cap 50), applied to
+     *  the stored monster and to its follower copy on the floor
+     *  (which also heals by the HP gained). Exposed for tests. */
+    fun awardKillXp(state: QuestState, runIn: DungeonRun): QuestState {
+        if (runIn.followers.isEmpty()) return state
+        val amount = killXp(runIn.depth)
+        val ids = runIn.followers.map { it.monster.id }.toSet()
+        val ups = mutableListOf<String>()
+        fun grown(m: WildMonster): WildMonster {
+            var lv = m.level.coerceIn(1, GrowthRules.LEVEL_CAP)
+            var xp = m.xp + amount
+            var hp = m.maxHp
+            var atk = m.attack
+            while (lv < GrowthRules.LEVEL_CAP &&
+                xp >= GrowthRules.xpNeeded(lv)) {
+                xp -= GrowthRules.xpNeeded(lv)
+                lv++; hp += 4; atk += 1
+            }
+            if (lv >= GrowthRules.LEVEL_CAP) xp = 0
+            if (lv > m.level) ups += m.species + " が Lv" + lv +
+                " になった！"
+            return m.copy(level = lv, xp = xp, maxHp = hp, attack = atk)
+        }
+        val newCaps = state.captures.map {
+            if (it.id in ids) grown(it) else it
+        }
+        val byId = newCaps.associateBy { it.id }
+        var run = runIn.copy(followers = runIn.followers.map { f ->
+            val g = byId[f.monster.id] ?: f.monster
+            val gain = g.maxHp - f.monster.maxHp
+            f.copy(monster = g,
+                hp = (f.hp + gain).coerceAtMost(g.maxHp))
+        })
+        for (u in ups) run = say(run, u)
+        return state.copy(captures = newCaps, dungeonRun = run)
+    }
+
     private fun killReward(state: QuestState, runIn: DungeonRun,
         target: DungeonEnemy, rng: Random): QuestState {
         var next = state.copy(
@@ -298,6 +339,7 @@ object DungeonRules {
                 gold = (state.tapRun.gold + 30).coerceAtMost(999999)
             )
         )
+        next = awardKillXp(next, next.dungeonRun)
         next = tryRecruit(next, next.dungeonRun, target.foe, rng)
         return next
     }
