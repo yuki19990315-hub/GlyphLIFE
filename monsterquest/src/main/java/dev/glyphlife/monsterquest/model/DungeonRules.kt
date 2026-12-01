@@ -431,14 +431,21 @@ object DungeonRules {
     }
 
     fun fieldName(kind: String): String = when (kind) {
-        "POISON" -> "毒"; "FIRE" -> "炎"; else -> "水"
+        "POISON" -> "毒"; "FIRE" -> "炎"; "GAS" -> "ガス"
+        "THORN" -> "バラのトゲ"; "DARK" -> "闇"; else -> "水"
     }
 
     /** Damage for standing on a field; some elements are immune
      *  to their own field. */
+    /** Standing damage; a negative value heals (darkness feeds
+     *  darkness). Gas ignores water and hurts everyone; thorns
+     *  spare grass. */
     fun fieldDamage(kind: String, element: String): Int = when (kind) {
         "POISON" -> if (element == "草") 0 else 6
         "FIRE" -> if (element == "火") 0 else 10
+        "GAS" -> 5
+        "THORN" -> if (element == "草") 0 else 8
+        "DARK" -> if (element == "闇") -5 else 5
         else -> 0
     }
 
@@ -449,6 +456,20 @@ object DungeonRules {
      */
     fun addField(run: DungeonRun, kind: String, x: Int,
         y: Int): DungeonRun {
+        // Poison stacked on poison spreads to the ring around it.
+        if (kind == "POISON" && run.fields.any {
+            it.kind == "POISON" && it.x == x && it.y == y
+        }) {
+            var out = run.fields
+            for (dx in -1..1) for (dy in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                val nx = x + dx; val ny = y + dy
+                if (!walkable(run, nx, ny)) continue
+                if (out.any { it.x == nx && it.y == ny }) continue
+                out = out + FieldTile("POISON", nx, ny, 6)
+            }
+            return run.copy(fields = out)
+        }
         var fields = run.fields
         if (kind == "WATER") {
             fields = fields.filterNot {
@@ -461,16 +482,48 @@ object DungeonRules {
             }) return run
             fields = fields.filterNot { it.x == x && it.y == y }
         }
-        val turns = if (kind == "FIRE") 4 else 6
+        val turns = when (kind) {
+            "FIRE" -> 4; "GAS" -> 5; else -> 6
+        }
         return run.copy(fields = fields + FieldTile(kind, x, y, turns))
     }
 
     /** Lays the shooter's element field; light purifies instead. */
     private fun layField(run: DungeonRun, element: String, x: Int,
         y: Int): DungeonRun {
+        // Darkness and any other element cancel each other out.
+        if (element == "闇") {
+            val touched = run.fields.filter {
+                cheb(it.x, it.y, x, y) <= 1 }
+            if (touched.isNotEmpty()) {
+                return run.copy(fields = run.fields - touched.toSet())
+            }
+            return addField(run, "DARK", x, y)
+        }
+        if (run.fields.any {
+            it.kind == "DARK" && cheb(it.x, it.y, x, y) <= 1
+        }) {
+            return run.copy(fields = run.fields.filterNot {
+                it.kind == "DARK" && cheb(it.x, it.y, x, y) <= 1 })
+        }
         if (element == "光") {
             return run.copy(fields = run.fields.filterNot {
                 cheb(it.x, it.y, x, y) <= 1 })
+        }
+        // A grass orb landing on fire erupts into a fire pillar.
+        if (element == "草") {
+            val fire = run.fields.firstOrNull {
+                it.kind == "FIRE" && cheb(it.x, it.y, x, y) <= 1 }
+            if (fire != null) {
+                var r = run.copy(fields = run.fields - fire)
+                for (dx in -1..1) for (dy in -1..1) {
+                    val fx = x + dx; val fy = y + dy
+                    if (walkable(r, fx, fy)) {
+                        r = addField(r, "FIRE", fx, fy)
+                    }
+                }
+                return r
+            }
         }
         val kind = fieldKindFor(element) ?: return run
         return addField(run, kind, x, y)
@@ -527,14 +580,193 @@ object DungeonRules {
             r = say(r, "遠距離攻撃！ 壁に阻まれた")
         }
         next = next.copy(dungeonRun = r)
+        // Thunder landing near water shocks everything on it.
+        if (el == "雷" && r.fields.any {
+            it.kind == "WATER" && cheb(it.x, it.y, endX, endY) <= 1
+        }) {
+            next = next.copy(dungeonRun = say(next.dungeonRun,
+                "感電！"))
+            next = applyShock(next, endX, endY, rng)
+            if (!next.dungeonRun.active) return next
+        }
+        next = resolveReactions(next, rng)
+        if (!next.dungeonRun.active) return next
         return endTurn(next, rng, run.px to run.py)
+    }
+
+    /** Area damage hitting every actor around a centre tile. */
+    private fun applyExplosion(state: QuestState, cx: Int, cy: Int,
+        radius: Int, dmg: Int, rng: Random): QuestState {
+        var next = state
+        var run = next.dungeonRun
+        for (e in run.enemies.toList()) {
+            if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > radius) continue
+            val hp = (e.hp - dmg).coerceAtLeast(0)
+            run = run.copy(enemies = run.enemies.map {
+                if (it === e) it.copy(hp = hp) else it })
+            next = next.copy(dungeonRun = run)
+            if (hp <= 0) {
+                next = killReward(next, run, e, rng)
+                run = next.dungeonRun
+            }
+        }
+        for (f in run.followers.toList()) {
+            if (cheb(f.x, f.y, cx, cy) > radius) continue
+            val hp = (f.hp - dmg).coerceAtLeast(0)
+            run = if (hp <= 0) {
+                say(run.copy(followers = run.followers - f),
+                    f.monster.species + " は倒れた… 街で休んでいる")
+            } else {
+                run.copy(followers = run.followers.map {
+                    if (it === f) it.copy(hp = hp) else it })
+            }
+            next = next.copy(dungeonRun = run)
+        }
+        if (cheb(run.px, run.py, cx, cy) <= radius) {
+            val hp = (run.hp - dmg).coerceAtLeast(0)
+            run = run.copy(hp = hp)
+            next = next.copy(dungeonRun = run)
+            if (hp <= 0) {
+                return next.copy(dungeonRun = say(
+                    run.copy(active = false), "やられた… 街に戻った"))
+            }
+        }
+        return next
+    }
+
+    /** Thunder on water: everything standing on water nearby is
+     *  shocked (and enemies are stunned). */
+    private fun applyShock(state: QuestState, cx: Int, cy: Int,
+        rng: Random): QuestState {
+        var next = state
+        var run = next.dungeonRun
+        fun onWater(x: Int, y: Int) = run.fields.any {
+            it.kind == "WATER" && it.x == x && it.y == y }
+        for (e in run.enemies.toList()) {
+            if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > 2 ||
+                !onWater(e.x, e.y)) continue
+            val hp = (e.hp - 15).coerceAtLeast(0)
+            run = run.copy(enemies = run.enemies.map {
+                if (it === e) it.copy(hp = hp,
+                    sleep = maxOf(it.sleep, 1)) else it })
+            next = next.copy(dungeonRun = run)
+            if (hp <= 0) {
+                next = killReward(next, run, e, rng)
+                run = next.dungeonRun
+            }
+        }
+        for (f in run.followers.toList()) {
+            if (cheb(f.x, f.y, cx, cy) > 2 ||
+                !onWater(f.x, f.y)) continue
+            val hp = (f.hp - 15).coerceAtLeast(0)
+            run = if (hp <= 0) {
+                say(run.copy(followers = run.followers - f),
+                    f.monster.species + " は倒れた… 街で休んでいる")
+            } else {
+                run.copy(followers = run.followers.map {
+                    if (it === f) it.copy(hp = hp) else it })
+            }
+            next = next.copy(dungeonRun = run)
+        }
+        if (cheb(run.px, run.py, cx, cy) <= 2 &&
+            onWater(run.px, run.py)) {
+            val hp = (run.hp - 15).coerceAtLeast(0)
+            run = run.copy(hp = hp)
+            next = next.copy(dungeonRun = run)
+            if (hp <= 0) {
+                return next.copy(dungeonRun = say(
+                    run.copy(active = false), "やられた… 街に戻った"))
+            }
+        }
+        return next
+    }
+
+    /**
+     * Resolves reactions between neighbouring field tiles:
+     * fire+water = steam explosion, poison+fire = gas (water
+     * cannot clear it), poison+water = rose thorns, thorn+fire =
+     * burning burst, gas+fire = big explosion, darkness cancels
+     * anything it touches. Exposed for tests.
+     */
+    fun resolveReactions(state: QuestState,
+        rng: Random): QuestState {
+        var next = state
+        var guard = 0
+        while (guard++ < 4 && next.dungeonRun.active) {
+            val run = next.dungeonRun
+            var reacted = false
+            outer@ for (i in run.fields.indices) {
+                for (j in i + 1 until run.fields.size) {
+                    val a = run.fields[i]; val b = run.fields[j]
+                    if (cheb(a.x, a.y, b.x, b.y) > 1) continue
+                    val kinds = setOf(a.kind, b.kind)
+                    fun swap(kind: String, turns: Int): DungeonRun =
+                        run.copy(fields = run.fields.map {
+                            if (it === a || it === b)
+                                it.copy(kind = kind, turns = turns)
+                            else it })
+                    when {
+                        a.kind == "DARK" || b.kind == "DARK" -> {
+                            next = next.copy(dungeonRun = say(
+                                run.copy(fields =
+                                    run.fields - a - b),
+                                "闇と相殺した！"))
+                            reacted = true
+                        }
+                        kinds == setOf("FIRE", "WATER") -> {
+                            val f = if (a.kind == "FIRE") a else b
+                            next = next.copy(dungeonRun = say(
+                                run.copy(fields =
+                                    run.fields - a - b),
+                                "水蒸気爆発！"))
+                            next = applyExplosion(next, f.x, f.y,
+                                1, 25, rng)
+                            reacted = true
+                        }
+                        kinds == setOf("GAS", "FIRE") -> {
+                            val g = if (a.kind == "GAS") a else b
+                            next = next.copy(dungeonRun = say(
+                                run.copy(fields =
+                                    run.fields - a - b),
+                                "ガス爆発！"))
+                            next = applyExplosion(next, g.x, g.y,
+                                1, 30, rng)
+                            reacted = true
+                        }
+                        kinds == setOf("POISON", "FIRE") -> {
+                            next = next.copy(dungeonRun = say(
+                                swap("GAS", 5), "ガスが発生した！"))
+                            reacted = true
+                        }
+                        kinds == setOf("POISON", "WATER") -> {
+                            next = next.copy(dungeonRun = say(
+                                swap("THORN", 6),
+                                "バラのトゲが生えた！"))
+                            reacted = true
+                        }
+                        kinds == setOf("THORN", "FIRE") -> {
+                            val t = if (a.kind == "THORN") a else b
+                            next = next.copy(dungeonRun = say(
+                                swap("FIRE", 4), "トゲが燃えた！"))
+                            next = applyExplosion(next, t.x, t.y,
+                                1, 15, rng)
+                            reacted = true
+                        }
+                    }
+                    if (reacted) break@outer
+                }
+            }
+            if (!reacted) break
+        }
+        return next
     }
 
     /** End-of-turn field effects: standing damage, expiry, and
      *  enemy ranged cooldowns. */
     private fun fieldsTick(state: QuestState,
         rng: Random): QuestState {
-        var next = state
+        var next = resolveReactions(state, rng)
+        if (!next.dungeonRun.active) return next
         var run = next.dungeonRun
         if (run.fields.isEmpty() && run.enemies.all { it.cool == 0 })
             return state
@@ -544,7 +776,15 @@ object DungeonRules {
             if (e.hp <= 0) continue
             val f = fieldAt(e.x, e.y) ?: continue
             val dmg = fieldDamage(f.kind, e.foe.element)
-            if (dmg <= 0) continue
+            if (dmg == 0) continue
+            if (dmg < 0) {
+                run = run.copy(enemies = run.enemies.map {
+                    if (it === e) it.copy(hp =
+                        (it.hp - dmg).coerceAtMost(it.foe.maxHp))
+                    else it })
+                next = next.copy(dungeonRun = run)
+                continue
+            }
             val hp = (e.hp - dmg).coerceAtLeast(0)
             run = run.copy(enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp) else it })
@@ -557,7 +797,15 @@ object DungeonRules {
         for (f in run.followers.toList()) {
             val fld = fieldAt(f.x, f.y) ?: continue
             val dmg = fieldDamage(fld.kind, f.monster.element)
-            if (dmg <= 0) continue
+            if (dmg == 0) continue
+            if (dmg < 0) {
+                run = run.copy(followers = run.followers.map {
+                    if (it === f) it.copy(hp =
+                        (it.hp - dmg).coerceAtMost(it.monster.maxHp))
+                    else it })
+                next = next.copy(dungeonRun = run)
+                continue
+            }
             val hp = (f.hp - dmg).coerceAtLeast(0)
             run = if (hp <= 0) {
                 say(run.copy(followers = run.followers - f),
@@ -572,7 +820,11 @@ object DungeonRules {
         val pf = fieldAt(run.px, run.py)
         if (pf != null && run.active) {
             val dmg = fieldDamage(pf.kind, state.companion.element)
-            if (dmg > 0) {
+            if (dmg < 0) {
+                run = run.copy(hp =
+                    (run.hp - dmg).coerceAtMost(MAX_HP))
+                next = next.copy(dungeonRun = run)
+            } else if (dmg > 0) {
                 val hp = (run.hp - dmg).coerceAtLeast(0)
                 run = say(run.copy(hp = hp),
                     fieldName(pf.kind) + " のダメージ！ HP-" + dmg)
