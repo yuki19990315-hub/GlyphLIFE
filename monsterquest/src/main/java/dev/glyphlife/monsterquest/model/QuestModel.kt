@@ -113,6 +113,8 @@ data class QuestState(
     val bagItems: List<String> = listOf("POTION", "POTION"),
     val storageItems: List<String> = emptyList(),
     val maxDepth: Int = 0,
+    /** Deepest floor reached per exploration area. */
+    val maxDepthByArea: Map<String, Int> = emptyMap(),
     /** Dungeon encyclopedia: species ever seen / ever recruited
      *  in the mystery-dungeon mode. */
     val dexSeen: Set<String> = emptySet(),
