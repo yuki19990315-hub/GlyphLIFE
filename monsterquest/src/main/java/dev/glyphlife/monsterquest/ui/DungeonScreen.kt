@@ -52,7 +52,7 @@ private val DLine = Color(0xFF3A3A3A)
 private val DText = Color(0xFFF5F5F5)
 private val DMuted = Color(0xFF8A8A8A)
 
-private enum class TownPanel { NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP }
+private enum class TownPanel { NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX }
 
 /** Main mode: mystery-dungeon field plus town shortcut panels. */
 @Composable
@@ -175,6 +175,13 @@ private fun TownHome(
             ShortcutCard("06", "相棒ホーム", "相棒と図鑑・合成", false,
                 Modifier.weight(1f)) { onNavigate(QuestTab.HOME) }
         }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            ShortcutCard("07", "図鑑", "発見・仲間リスト", false,
+                Modifier.weight(1f)) { panel = TownPanel.DEX }
+            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.weight(1f))
+        }
         Spacer(Modifier.height(16.dp))
         when (panel) {
             TownPanel.NONE -> Text(
@@ -185,6 +192,7 @@ private fun TownHome(
             TownPanel.STORAGE -> StoragePanel(state, onState)
             TownPanel.ITEM_SHOP -> ItemShopPanel(state, onState)
             TownPanel.WEAPON_SHOP -> WeaponShopPanel(state, onState)
+            TownPanel.DEX -> DexPanel(state, store, revision)
         }
     }
 }
@@ -231,6 +239,72 @@ private fun PanelHeader(index: String, title: String) {
         Spacer(Modifier.height(4.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(DLine))
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun DexPanel(
+    state: QuestState, store: MonsterArtworkStore, revision: Int
+) {
+    Column {
+        PanelHeader("07", "モンスター図鑑")
+        Text("発見 " + state.dexSeen.size + "/50　仲間 " +
+            state.dexOwned.size + "/50",
+            color = DText, style = MaterialTheme.typography.titleSmall)
+        Text("全エリアを回ってコンプリートを目指そう",
+            color = DMuted, style = MaterialTheme.typography.labelSmall)
+        for ((area, label) in listOf(
+            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ")) {
+            val pool = SpeciesCatalog.pool(area)
+            Spacer(Modifier.height(10.dp))
+            Text(label + "　" +
+                pool.count { it.name in state.dexOwned } + "/" +
+                pool.size + " 仲間",
+                color = DText, style = MaterialTheme.typography.titleSmall)
+            for (def in pool) {
+                val owned = def.name in state.dexOwned
+                val seen = owned || def.name in state.dexSeen
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (seen) {
+                        val dummy = remember(def.name) {
+                            WildMonster(
+                                id = "dex-" + def.name,
+                                species = def.name,
+                                element = def.element,
+                                maxHp = 10, attack = 1,
+                                bodyType = def.body.name,
+                                designSeed = "forge-v1")
+                        }
+                        MonsterStaticSprite(dummy, Modifier.size(40.dp),
+                            store, revision)
+                    } else {
+                        Box(Modifier.size(40.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text("？", color = DMuted,
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(if (seen) def.name else "？？？",
+                            color = DText,
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            when {
+                                owned -> "仲間になったことがある"
+                                seen -> def.element + "属性・発見済み"
+                                else -> "まだ見ていない"
+                            },
+                            color = DMuted,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
     }
 }
 

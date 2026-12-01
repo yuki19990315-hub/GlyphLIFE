@@ -113,6 +113,10 @@ data class QuestState(
     val bagItems: List<String> = listOf("POTION", "POTION"),
     val storageItems: List<String> = emptyList(),
     val maxDepth: Int = 0,
+    /** Dungeon encyclopedia: species ever seen / ever recruited
+     *  in the mystery-dungeon mode. */
+    val dexSeen: Set<String> = emptySet(),
+    val dexOwned: Set<String> = emptySet(),
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
