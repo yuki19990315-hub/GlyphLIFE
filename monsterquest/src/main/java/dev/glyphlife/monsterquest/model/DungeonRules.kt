@@ -50,6 +50,8 @@ data class DungeonRun(
     val followers: List<DungeonFollower> = emptyList(),
     val items: List<FloorItem> = emptyList(),
     val fields: List<FieldTile> = emptyList(),
+    /** Floor flavour: normal/treasure/spring/poison/house/maze/open. */
+    val floorKind: String = "normal",
     val traps: List<FloorTrap> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
@@ -118,6 +120,16 @@ object DungeonRules {
     }
 
     private fun genFloor(depth: Int, rng: Random, area: String = "cave"): DungeonRun {
+        val kind = if (depth % 5 == 0) "normal"
+            else when (rng.nextInt(100)) {
+                in 0..11 -> "treasure"
+                in 12..21 -> "spring"
+                in 22..31 -> "poison"
+                in 32..41 -> "house"
+                in 42..47 -> "maze"
+                in 48..53 -> "open"
+                else -> "normal"
+            }
         val g = Array(MAP_H) { CharArray(MAP_W) { '#' } }
         data class Room(val x: Int, val y: Int, val w: Int, val h: Int) {
             val cx get() = x + w / 2
@@ -125,9 +137,13 @@ object DungeonRules {
         }
         val rooms = mutableListOf<Room>()
         var attempts = 0
-        while (rooms.size < 6 && attempts < 60) {
+        val roomTarget = if (kind == "maze") 8 else 6
+        while (rooms.size < roomTarget && attempts < 80) {
             attempts++
-            val w = rng.nextInt(4, 8); val h = rng.nextInt(4, 7)
+            val w = if (kind == "maze") rng.nextInt(3, 6)
+                else rng.nextInt(4, 8)
+            val h = if (kind == "maze") rng.nextInt(3, 6)
+                else rng.nextInt(4, 7)
             val x = rng.nextInt(1, MAP_W - w - 1)
             val y = rng.nextInt(1, MAP_H - h - 1)
             val r = Room(x, y, w, h)
@@ -156,6 +172,19 @@ object DungeonRules {
                 carveV(a.cy, b.cy, a.cx); carveH(a.cx, b.cx, b.cy)
             }
         }
+        if (kind == "open") {
+            // Knock down walls with floor on at least 3 sides,
+            // opening the floor into one big hall.
+            for (y in 1 until MAP_H - 1) for (x in 1 until MAP_W - 1) {
+                if (g[y][x] != '#') continue
+                var n = 0
+                if (g[y][x - 1] == '.') n++
+                if (g[y][x + 1] == '.') n++
+                if (g[y - 1][x] == '.') n++
+                if (g[y + 1][x] == '.') n++
+                if (n >= 3) g[y][x] = '.'
+            }
+        }
         val start = rooms.first(); val goal = rooms.last()
         g[goal.cy][goal.cx] = '>'
         val grid = g.map { String(it) }
@@ -178,6 +207,26 @@ object DungeonRules {
             val foe = makeFoe(rng, depth, area)
             DungeonEnemy(foe, foe.maxHp, c.first, c.second)
         }.toMutableList()
+        if (kind == "house") {
+            // A monster house: a packed cluster in one spot.
+            val c = freeCell(true, taken)
+            if (c != null) {
+                taken += c
+                val spots = mutableListOf(c)
+                for (dx in -1..1) for (dy in -1..1) {
+                    val nx = c.first + dx; val ny = c.second + dy
+                    if (nx in 0 until MAP_W && ny in 0 until MAP_H &&
+                        g[ny][nx] == '.' && (nx to ny) !in taken)
+                        spots += nx to ny
+                }
+                for (s in spots.take(6)) {
+                    taken += s
+                    val foe = makeFoe(rng, depth, area)
+                    enemies += DungeonEnemy(foe, foe.maxHp,
+                        s.first, s.second)
+                }
+            }
+        }
         // Boss floor every 5 floors: the area's dedicated boss
         // guards the stairs room.
         if (depth % 5 == 0) {
@@ -203,23 +252,55 @@ object DungeonRules {
             enemies += DungeonEnemy(boss, boss.maxHp, spot.first, spot.second)
         }
         val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP")
-        val items = (0 until rng.nextInt(2, 4)).mapNotNull {
+        val itemCount = if (kind == "treasure") rng.nextInt(6, 8)
+            else rng.nextInt(2, 4)
+        val items = (0 until itemCount).mapNotNull {
             val c = freeCell(false, taken) ?: return@mapNotNull null
             taken += c
             FloorItem(kinds[rng.nextInt(kinds.size)], c.first, c.second)
+        }.toMutableList()
+        if (kind == "treasure") {
+            repeat(3) {
+                val c = freeCell(false, taken) ?: return@repeat
+                taken += c
+                items += FloorItem("GOLD", c.first, c.second)
+            }
         }
         val traps = (0 until rng.nextInt(2, 4)).mapNotNull {
             val c = freeCell(false, taken) ?: return@mapNotNull null
             taken += c
             FloorTrap(if (rng.nextBoolean()) "DMG" else "WARP",
                 c.first, c.second)
+        }.toMutableList()
+        // A blessing altar hides on about a third of floors.
+        if (rng.nextInt(100) < 35) {
+            val c = freeCell(false, taken)
+            if (c != null) {
+                taken += c
+                traps += FloorTrap("ALTAR", c.first, c.second)
+            }
         }
+        val fields = mutableListOf<FieldTile>()
+        if (kind == "spring") repeat(3) {
+            val c = freeCell(false, taken) ?: return@repeat
+            taken += c
+            fields += FieldTile("SPRING", c.first, c.second, 999)
+        }
+        if (kind == "poison") repeat(8) {
+            val c = freeCell(false, taken) ?: return@repeat
+            taken += c
+            fields += FieldTile("POISON", c.first, c.second, 999)
+        }
+        val entry = "B" + depth + "F に降りた" +
+            if (kind != "normal") "。" + floorKindName(kind) + "だ！"
+            else ""
         return DungeonRun(
             active = true, area = area, depth = depth, grid = grid,
             px = start.cx, py = start.cy,
             enemies = enemies, items = items, traps = traps,
-            message = "B" + depth + "F に降りた",
-            log = listOf("B" + depth + "F に降りた")
+            fields = fields, floorKind = kind,
+            message = entry,
+            log = listOf(entry)
         )
     }
 
@@ -250,11 +331,15 @@ object DungeonRules {
             DungeonFollower(m, m.maxHp, spot.first, spot.second)
         }
         val base = recordDepth(state, area, 1)
+        val entry = entryMessage(area) +
+            if (floor.floorKind != "normal")
+                " " + floorKindName(floor.floorKind) + "だ！"
+            else ""
         return base.copy(
             dungeonRun = floor.copy(
                 followers = followers,
-                message = entryMessage(area),
-                log = listOf(entryMessage(area))
+                message = entry,
+                log = listOf(entry)
             ),
             dexSeen = base.dexSeen + seenOf(floor)
         )
@@ -425,6 +510,17 @@ object DungeonRules {
 
     // ------------------------------------------------------------ fields
 
+    /** Display name of a floor flavour ("" for normal floors). */
+    fun floorKindName(kind: String): String = when (kind) {
+        "treasure" -> "宝物フロア"
+        "spring" -> "泉のフロア"
+        "poison" -> "毒沼フロア"
+        "house" -> "モンスターハウス"
+        "maze" -> "迷路フロア"
+        "open" -> "大広間フロア"
+        else -> ""
+    }
+
     /** The field a ranged orb of this element lays, if any. */
     fun fieldKindFor(element: String): String? = when (element) {
         "草" -> "POISON"; "火" -> "FIRE"; "水" -> "WATER"; else -> null
@@ -432,7 +528,8 @@ object DungeonRules {
 
     fun fieldName(kind: String): String = when (kind) {
         "POISON" -> "毒"; "FIRE" -> "炎"; "GAS" -> "ガス"
-        "THORN" -> "バラのトゲ"; "DARK" -> "闇"; else -> "水"
+        "THORN" -> "バラのトゲ"; "DARK" -> "闇"
+        "SPRING" -> "泉"; else -> "水"
     }
 
     /** Damage for standing on a field; some elements are immune
@@ -446,6 +543,7 @@ object DungeonRules {
         "GAS" -> 5
         "THORN" -> if (element == "草") 0 else 8
         "DARK" -> if (element == "闇") -5 else 5
+        "SPRING" -> -8
         else -> 0
     }
 
@@ -1191,6 +1289,31 @@ object DungeonRules {
                         dungeonRun = say(moved.copy(active = false),
                             "力尽きた… 街に戻った"))
                 }
+                "ALTAR" -> {
+                    when (rng.nextInt(3)) {
+                        0 -> {
+                            moved = moved.copy(
+                                hp = (moved.hp + 40)
+                                    .coerceAtMost(MAX_HP),
+                                followers = moved.followers.map {
+                                    it.copy(hp = (it.hp + 25)
+                                        .coerceAtMost(it.monster.maxHp))
+                                })
+                            moved = say(moved, "祭壇の祝福！ みんな回復した")
+                        }
+                        1 -> {
+                            moved = moved.copy(
+                                attackBonus = moved.attackBonus + 2)
+                            moved = say(moved,
+                                "祭壇の祝福！ このフロア攻撃+2")
+                        }
+                        else -> {
+                            moved = moved.copy(hp = MAX_HP)
+                            moved = say(moved,
+                                "祭壇の祝福！ HP全回復")
+                        }
+                    }
+                }
                 "WARP" -> {
                     val cells = mutableListOf<Pair<Int, Int>>()
                     for (y in moved.grid.indices)
@@ -1210,12 +1333,15 @@ object DungeonRules {
                 depth = moved.depth + 1, grid = floor.grid,
                 px = floor.px, py = floor.py,
                 enemies = floor.enemies, items = floor.items,
-                traps = floor.traps,
+                traps = floor.traps, fields = floor.fields,
+                floorKind = floor.floorKind,
                 followers = moved.followers.map {
                     it.copy(x = floor.px, y = floor.py)
                 }
             )
             var msg = "B" + descended.depth + "F に降りた"
+            if (floor.floorKind != "normal")
+                msg += "。" + floorKindName(floor.floorKind) + "だ！"
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
             val base = recordDepth(state, descended.area,
                 descended.depth)
@@ -1226,7 +1352,14 @@ object DungeonRules {
         }
         // Item pickup.
         val item = moved.items.firstOrNull { it.x == tx && it.y == ty }
-        if (item != null) {
+        if (item != null && item.kind == "GOLD") {
+            next = next.copy(
+                tapRun = next.tapRun.copy(
+                    gold = next.tapRun.gold + 80),
+                dungeonRun = say(
+                    moved.copy(items = moved.items - item),
+                    "金塊を拾った！ +80G"))
+        } else if (item != null) {
             if (next.bagItems.size < BAG_CAP) {
                 next = next.copy(
                     bagItems = next.bagItems + item.kind,
