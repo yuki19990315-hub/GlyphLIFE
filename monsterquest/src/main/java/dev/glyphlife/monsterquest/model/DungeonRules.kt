@@ -47,6 +47,13 @@ data class FloorEvent(
     val done: Boolean = false
 )
 
+/** A one-shot particle-effect trigger for the UI, produced while
+ *  a turn resolves (explosions, poison ticks, shocks). The UI
+ *  drains the list by identity each time it changes; the model
+ *  clears it at the start of the next player action. [kind] is a
+ *  ParticleFx sprite key. */
+data class FxEvent(val kind: String, val x: Int, val y: Int)
+
 data class DungeonRun(
     val active: Boolean = false,
     /** Exploration area: "cave", "forest" or "ocean". */
@@ -71,11 +78,56 @@ data class DungeonRun(
     val traps: List<FloorTrap> = emptyList(),
     /** The floor's single event NPC, if one was rolled. */
     val event: FloorEvent? = null,
+    /** One-shot effect triggers from the latest action. */
+    val fx: List<FxEvent> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
 )
 
 object DungeonRules {
+    // One-shot effect kinds (ParticleFx sprite keys).
+    const val FX_EXPLOSION = "EXPLOSION"
+    const val FX_POISON = "POISON"
+    const val FX_LIGHTNING = "LIGHTNING"
+    const val FX_FIRE = "FIRE"
+    const val FX_BIG_EXPLOSION = "BIG_EXPLOSION"
+    const val FX_HEAL = "HEAL"
+    const val FX_HOLY = "HOLY"
+    const val FX_DRAIN = "DRAIN"
+    const val FX_TELEPORT = "TELEPORT"
+    const val FX_COIN = "COIN"
+    const val FX_LEVELUP = "LEVELUP"
+    const val FX_STAR = "STAR"
+    const val FX_SLEEPING = "SLEEPING"
+    const val FX_ARC = "ARC"
+    const val FX_SUPERNOVA = "SUPERNOVA"
+    const val FX_TORCH = "TORCH"
+
+    /** Empties the one-shot effect mailbox; called at the start
+     *  of every turn-advancing player action so each batch of
+     *  triggers is delivered to the UI exactly once. */
+    private fun drainFx(state: QuestState): QuestState =
+        if (state.dungeonRun.fx.isEmpty()) state
+        else state.copy(dungeonRun =
+            state.dungeonRun.copy(fx = emptyList()))
+
+    /** Particle trigger for a rolled signature skill: status
+     *  skills play over the defender at (tx, ty); drain skills
+     *  play over the attacker at (ax, ay), who is healed by them.
+     *  Other skills have no dedicated effect (yet). */
+    private fun skillFx(run: DungeonRun, hit: HitResult,
+        tx: Int, ty: Int, ax: Int, ay: Int): DungeonRun {
+        val ev = when (hit.skill) {
+            "ねむりごな" -> FxEvent(FX_SLEEPING, tx, ty)
+            "しびれ" -> FxEvent(FX_ARC, tx, ty)
+            "きらめき" -> FxEvent(FX_HOLY, tx, ty)
+            "いやしのしずく" -> FxEvent(FX_HEAL, ax, ay)
+            "シャドウバイト" -> FxEvent(FX_DRAIN, ax, ay)
+            else -> return run
+        }
+        return run.copy(fx = run.fx + ev)
+    }
+
     const val MAX_HP = 100
     const val BAG_CAP = 12
     const val STORAGE_CAP = 40
@@ -503,6 +555,7 @@ object DungeonRules {
      */
     fun addMember(state: QuestState, runIn: DungeonRun,
         member: WildMonster): QuestState {
+        val followersBefore = runIn.followers.size
         var run = runIn
         var next = state.copy(
             captures = state.captures + member,
@@ -538,6 +591,13 @@ object DungeonRules {
                 )
                 next = next.copy(dungeonRun = run)
             }
+        }
+        // A new face joining the line-up gets a star burst where
+        // it appears (the leader's tile).
+        if (run.followers.size > followersBefore) {
+            run = run.copy(fx = run.fx +
+                FxEvent(FX_STAR, run.px, run.py))
+            next = next.copy(dungeonRun = run)
         }
         return next
     }
@@ -806,8 +866,9 @@ object DungeonRules {
      * companion's when solo, and lays that element's field where
      * it lands.
      */
-    fun shoot(state: QuestState,
+    fun shoot(stateIn: QuestState,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         val shooter = run.followers.firstOrNull()?.monster
@@ -842,6 +903,7 @@ object DungeonRules {
             r = say(r, "遠距離攻撃！ " + target.foe.species + " に " +
                 hit.dmg + effNote(el, target.foe.element) +
                 skillNote(hit.skill))
+            r = skillFx(r, hit, target.x, target.y, run.px, run.py)
             next = next.copy(dungeonRun = r)
             if (hp <= 0) {
                 next = killReward(next, r, target, rng)
@@ -868,10 +930,14 @@ object DungeonRules {
         return endTurn(next, rng, run.px to run.py)
     }
 
-    /** Area damage hitting every actor around a centre tile. */
+    /** Area damage hitting every actor around a centre tile.
+     *  [fxKind] picks the particle burst: the gas explosion
+     *  (30 dmg) gets the big one, the rest the standard one. */
     private fun applyExplosion(state: QuestState, cx: Int, cy: Int,
-        radius: Int, dmg: Int, rng: Random): QuestState {
-        var next = state
+        radius: Int, dmg: Int, rng: Random,
+        fxKind: String = FX_EXPLOSION): QuestState {
+        var next = state.copy(dungeonRun = state.dungeonRun.copy(
+            fx = state.dungeonRun.fx + FxEvent(fxKind, cx, cy)))
         var run = next.dungeonRun
         for (e in run.enemies.toList()) {
             if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > radius) continue
@@ -920,7 +986,9 @@ object DungeonRules {
             if (e.hp <= 0 || cheb(e.x, e.y, cx, cy) > 2 ||
                 !onWater(e.x, e.y)) continue
             val hp = (e.hp - 15).coerceAtLeast(0)
-            run = run.copy(enemies = run.enemies.map {
+            run = run.copy(
+                fx = run.fx + FxEvent(FX_LIGHTNING, e.x, e.y),
+                enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp,
                     sleep = maxOf(it.sleep, 1)) else it })
             next = next.copy(dungeonRun = run)
@@ -933,6 +1001,8 @@ object DungeonRules {
             if (cheb(f.x, f.y, cx, cy) > 2 ||
                 !onWater(f.x, f.y)) continue
             val hp = (f.hp - 15).coerceAtLeast(0)
+            run = run.copy(fx = run.fx +
+                FxEvent(FX_LIGHTNING, f.x, f.y))
             run = if (hp <= 0) {
                 say(run.copy(followers = run.followers - f),
                     f.monster.species + " は倒れた… 街で休んでいる")
@@ -945,7 +1015,8 @@ object DungeonRules {
         if (cheb(run.px, run.py, cx, cy) <= 2 &&
             onWater(run.px, run.py)) {
             val hp = (run.hp - 15).coerceAtLeast(0)
-            run = run.copy(hp = hp)
+            run = run.copy(hp = hp, fx = run.fx +
+                FxEvent(FX_LIGHTNING, run.px, run.py))
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 return next.copy(dungeonRun = say(
@@ -1004,7 +1075,7 @@ object DungeonRules {
                                     run.fields - a - b),
                                 "ガス爆発！"))
                             next = applyExplosion(next, g.x, g.y,
-                                1, 30, rng)
+                                1, 30, rng, FX_BIG_EXPLOSION)
                             reacted = true
                         }
                         kinds == setOf("POISON", "FIRE") -> {
@@ -1043,11 +1114,15 @@ object DungeonRules {
      *  enemy ranged cooldowns. */
     private fun fieldsTick(state: QuestState,
         rng: Random): QuestState {
+        // Fast path only when the incoming state has nothing to
+        // resolve; checking after resolveReactions instead would
+        // discard a reaction that consumed the last fields.
+        if (state.dungeonRun.fields.isEmpty() &&
+            state.dungeonRun.enemies.all { it.cool == 0 })
+            return state
         var next = resolveReactions(state, rng)
         if (!next.dungeonRun.active) return next
         var run = next.dungeonRun
-        if (run.fields.isEmpty() && run.enemies.all { it.cool == 0 })
-            return state
         fun fieldAt(x: Int, y: Int) =
             run.fields.firstOrNull { it.x == x && it.y == y }
         for (e in run.enemies.toList()) {
@@ -1056,6 +1131,13 @@ object DungeonRules {
             val dmg = fieldDamage(f.kind, e.foe.element)
             if (dmg == 0) continue
             if (dmg < 0) {
+                val healKind = when (f.kind) {
+                    "SPRING" -> FX_HEAL; "DARK" -> FX_DRAIN
+                    else -> null
+                }
+                if (healKind != null)
+                    run = run.copy(fx = run.fx +
+                        FxEvent(healKind, e.x, e.y))
                 run = run.copy(enemies = run.enemies.map {
                     if (it === e) it.copy(hp =
                         (it.hp - dmg).coerceAtMost(it.foe.maxHp))
@@ -1064,6 +1146,15 @@ object DungeonRules {
                 continue
             }
             val hp = (e.hp - dmg).coerceAtLeast(0)
+            val tickKind = when (f.kind) {
+                "POISON", "GAS" -> FX_POISON
+                "FIRE" -> FX_FIRE
+                "DARK" -> FX_DRAIN
+                else -> null
+            }
+            if (tickKind != null)
+                run = run.copy(fx = run.fx +
+                    FxEvent(tickKind, e.x, e.y))
             run = run.copy(enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp) else it })
             next = next.copy(dungeonRun = run)
@@ -1077,6 +1168,13 @@ object DungeonRules {
             val dmg = fieldDamage(fld.kind, f.monster.element)
             if (dmg == 0) continue
             if (dmg < 0) {
+                val healKind = when (fld.kind) {
+                    "SPRING" -> FX_HEAL; "DARK" -> FX_DRAIN
+                    else -> null
+                }
+                if (healKind != null)
+                    run = run.copy(fx = run.fx +
+                        FxEvent(healKind, f.x, f.y))
                 run = run.copy(followers = run.followers.map {
                     if (it === f) it.copy(hp =
                         (it.hp - dmg).coerceAtMost(it.monster.maxHp))
@@ -1085,6 +1183,15 @@ object DungeonRules {
                 continue
             }
             val hp = (f.hp - dmg).coerceAtLeast(0)
+            val tickKind = when (fld.kind) {
+                "POISON", "GAS" -> FX_POISON
+                "FIRE" -> FX_FIRE
+                "DARK" -> FX_DRAIN
+                else -> null
+            }
+            if (tickKind != null)
+                run = run.copy(fx = run.fx +
+                    FxEvent(tickKind, f.x, f.y))
             run = if (hp <= 0) {
                 say(run.copy(followers = run.followers - f),
                     f.monster.species + " は " + fieldName(fld.kind) +
@@ -1099,11 +1206,27 @@ object DungeonRules {
         if (pf != null && run.active) {
             val dmg = fieldDamage(pf.kind, state.companion.element)
             if (dmg < 0) {
+                val healKind = when (pf.kind) {
+                    "SPRING" -> FX_HEAL; "DARK" -> FX_DRAIN
+                    else -> null
+                }
+                if (healKind != null)
+                    run = run.copy(fx = run.fx +
+                        FxEvent(healKind, run.px, run.py))
                 run = run.copy(hp =
                     (run.hp - dmg).coerceAtMost(MAX_HP))
                 next = next.copy(dungeonRun = run)
             } else if (dmg > 0) {
                 val hp = (run.hp - dmg).coerceAtLeast(0)
+                val tickKind = when (pf.kind) {
+                    "POISON", "GAS" -> FX_POISON
+                    "FIRE" -> FX_FIRE
+                    "DARK" -> FX_DRAIN
+                    else -> null
+                }
+                if (tickKind != null)
+                    run = run.copy(fx = run.fx +
+                        FxEvent(tickKind, run.px, run.py))
                 run = say(run.copy(hp = hp),
                     fieldName(pf.kind) + " のダメージ！ HP-" + dmg)
                 next = next.copy(dungeonRun = run)
@@ -1202,6 +1325,7 @@ object DungeonRules {
         val amount = killXp(runIn.depth) * mult
         val ids = runIn.followers.map { it.monster.id }.toSet()
         val ups = mutableListOf<String>()
+        val leveledIds = mutableSetOf<String>()
         fun grown(m: WildMonster): WildMonster {
             var lv = m.level.coerceIn(1, GrowthRules.LEVEL_CAP)
             var xp = m.xp + amount
@@ -1213,8 +1337,10 @@ object DungeonRules {
                 lv++; hp += 4; atk += 1
             }
             if (lv >= GrowthRules.LEVEL_CAP) xp = 0
-            if (lv > m.level) ups += m.species + " が Lv" + lv +
-                " になった！"
+            if (lv > m.level) {
+                ups += m.species + " が Lv" + lv + " になった！"
+                leveledIds += m.id
+            }
             return m.copy(level = lv, xp = xp, maxHp = hp, attack = atk)
         }
         val newCaps = state.captures.map {
@@ -1227,6 +1353,11 @@ object DungeonRules {
             f.copy(monster = g,
                 hp = (f.hp + gain).coerceAtMost(g.maxHp))
         })
+        // Level-up sparkle over each follower that grew.
+        val lvFx = run.followers
+            .filter { it.monster.id in leveledIds }
+            .map { FxEvent(FX_LEVELUP, it.x, it.y) }
+        if (lvFx.isNotEmpty()) run = run.copy(fx = run.fx + lvFx)
         for (u in ups) run = say(run, u)
         return state.copy(captures = newCaps, dungeonRun = run)
     }
@@ -1241,6 +1372,11 @@ object DungeonRules {
             else -> 30
         }
         var runK = runIn
+        // A boss going down gets the supernova burst.
+        if (target.foe.isBoss) {
+            runK = runK.copy(fx = runK.fx +
+                FxEvent(FX_SUPERNOVA, target.x, target.y))
+        }
         // The final boss always drops a prize on its tile.
         if (final) {
             val drop = if (rng.nextBoolean()) "POWER"
@@ -1309,6 +1445,7 @@ object DungeonRules {
                     skillNote(hit.skill))
                 if (hit.layField != null)
                     run = addField(run, hit.layField, foe.x, foe.y)
+                run = skillFx(run, hit, foe.x, foe.y, f.x, f.y)
                 next = next.copy(dungeonRun = run)
                 if (hp <= 0) {
                     next = killReward(next, run, foe, rng)
@@ -1375,6 +1512,8 @@ object DungeonRules {
                         e.foe.species + " の攻撃！ HP-" + hit.dmg +
                         effNote(e.foe.element, state.companion.element) +
                         skillNote(hit.skill))
+                    run = skillFx(run, hit, run.px, run.py,
+                        e.x, e.y)
                     moved += if (hit.drain > 0) e.copy(hp =
                         (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
                         else e
@@ -1402,6 +1541,7 @@ object DungeonRules {
                             effNote(e.foe.element, f.monster.element) +
                             skillNote(hit.skill))
                     }
+                    run = skillFx(run, hit, f.x, f.y, e.x, e.y)
                     moved += if (hit.drain > 0) e.copy(hp =
                         (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
                         else e
@@ -1457,6 +1597,7 @@ object DungeonRules {
                         }
                         moved += e.copy(cool = 3)
                     }
+                    run = skillFx(run, hit, t.x, t.y, e.x, e.y)
                     run = addField(run, orbKind, t.x, t.y)
                     continue
                 }
@@ -1529,6 +1670,8 @@ object DungeonRules {
             hp = (runIn.hp + hit.drain).coerceAtMost(MAX_HP))
         if (hit.layField != null)
             run = addField(run, hit.layField, target.x, target.y)
+        run = skillFx(run, hit, target.x, target.y,
+            runIn.px, runIn.py)
         run = if (hp <= 0) run
             else say(run, target.foe.species + " に " + hit.dmg +
                 " ダメージ" +
@@ -1540,8 +1683,9 @@ object DungeonRules {
     }
 
     /** Move one tile (8 directions) or attack the enemy there. */
-    fun step(state: QuestState, dx: Int, dy: Int,
+    fun step(stateIn: QuestState, dx: Int, dy: Int,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active || (dx == 0 && dy == 0)) return state
         if (dx != 0 && dy != 0) return state // 4-direction movement only
@@ -1581,7 +1725,9 @@ object DungeonRules {
                                 followers = moved.followers.map {
                                     it.copy(hp = (it.hp + 25)
                                         .coerceAtMost(it.monster.maxHp))
-                                })
+                                },
+                                fx = moved.fx +
+                                    FxEvent(FX_HEAL, tx, ty))
                             moved = say(moved, "祭壇の祝福！ みんな回復した")
                         }
                         1 -> {
@@ -1591,7 +1737,9 @@ object DungeonRules {
                                 "祭壇の祝福！ このフロア攻撃+2")
                         }
                         else -> {
-                            moved = moved.copy(hp = MAX_HP)
+                            moved = moved.copy(hp = MAX_HP,
+                                fx = moved.fx +
+                                    FxEvent(FX_HEAL, tx, ty))
                             moved = say(moved,
                                 "祭壇の祝福！ HP全回復")
                         }
@@ -1603,7 +1751,10 @@ object DungeonRules {
                         for (x in 0 until MAP_W)
                             if (moved.grid[y][x] == '.') cells += x to y
                     val cell = cells[rng.nextInt(cells.size)]
-                    moved = say(moved.copy(px = cell.first, py = cell.second),
+                    moved = say(moved.copy(
+                        px = cell.first, py = cell.second,
+                        fx = moved.fx + FxEvent(FX_TELEPORT,
+                            cell.first, cell.second)),
                         "ワープのワナ！ どこかへ飛ばされた")
                 }
             }
@@ -1652,7 +1803,8 @@ object DungeonRules {
                 tapRun = next.tapRun.copy(
                     gold = next.tapRun.gold + 80),
                 dungeonRun = say(
-                    moved.copy(items = moved.items - item),
+                    moved.copy(items = moved.items - item,
+                        fx = moved.fx + FxEvent(FX_COIN, tx, ty)),
                     "金塊を拾った！ +80G"))
         } else if (item != null) {
             if (next.bagItems.size < BAG_CAP) {
@@ -1671,7 +1823,8 @@ object DungeonRules {
     }
 
     /** Attack the enemy in the faced cell (or any adjacent). One turn. */
-    fun attack(state: QuestState, rng: Random = Random.Default): QuestState {
+    fun attack(stateIn: QuestState, rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         val target = run.enemies.firstOrNull {
@@ -1683,21 +1836,25 @@ object DungeonRules {
         return strike(state, run, target, rng)
     }
 
-    fun waitTurn(state: QuestState, rng: Random = Random.Default): QuestState {
+    fun waitTurn(stateIn: QuestState, rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active) return state
         return endTurn(state, rng, run.px to run.py)
     }
 
-    fun useItem(state: QuestState, kind: String,
+    fun useItem(stateIn: QuestState, kind: String,
         rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active || kind !in state.bagItems) return state
         val bag = state.bagItems.toMutableList().apply { remove(kind) }
         val base = state.copy(bagItems = bag)
         return when (kind) {
             "WARP" -> base.copy(
-                dungeonRun = say(run.copy(active = false),
+                dungeonRun = say(run.copy(active = false,
+                    fx = run.fx + FxEvent(FX_TELEPORT,
+                        run.px, run.py)),
                     "帰還のオーブ！ 街に戻った")
             )
             "POTION" -> {
@@ -1729,7 +1886,9 @@ object DungeonRules {
                 val lit = base.copy(
                     dungeonRun = say(
                         run.copy(
-                            torchTurns = DungeonLight.TORCH_TURNS),
+                            torchTurns = DungeonLight.TORCH_TURNS,
+                            fx = run.fx + FxEvent(FX_TORCH,
+                                run.px, run.py)),
                         "たいまつに火をつけた！ 明るくなった")
                 )
                 endTurn(lit, rng, run.px to run.py)
@@ -1775,6 +1934,7 @@ object DungeonRules {
                         sleep = maxOf(it.sleep, hit.sleep)) else it
                 },
                 hp = (r.hp + hit.drain).coerceAtMost(MAX_HP))
+            r = skillFx(r, hit, target.x, target.y, run.px, run.py)
             next = next.copy(dungeonRun = r)
             if (hp <= 0) {
                 next = killReward(next, r, target, rng)
