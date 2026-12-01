@@ -365,7 +365,9 @@ private fun DexPanel(
                                 owned -> def.element + "属性　HP" +
                                     (37 + def.hpMod) + " ATK" +
                                     (6 + def.atkMod) + "　討伐" +
-                                    (state.dexKills[def.name] ?: 0) + "体"
+                                    (state.dexKills[def.name] ?: 0) +
+                                    "体　スキル:" +
+                                    DungeonRules.skillName(def.element)
                                 seen -> "発見済み・詳細は仲間にすると見える"
                                 else -> "まだ見ていない"
                             },
@@ -417,7 +419,9 @@ private fun HowToPanel() {
             "図鑑は発見だけだとグレー。仲間にすると詳細と討伐数が見える",
             "仲間にした種が10種増えるごとにご褒美のお金がもらえる",
             "B2F到達でアイテム屋、B4F到達で武器屋が開く",
-            "帰還のオーブでいつでも町に戻れる"
+            "帰還のオーブでいつでも町に戻れる",
+            "属性相性: 火→草→水→火、雷は水と草、光と闇はお互い弱点。効果ばつぐんで1.5倍",
+            "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)"
         )
         for (line in lines) {
             Text("・" + line, color = DText,

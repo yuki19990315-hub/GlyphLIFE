@@ -14,7 +14,9 @@ import kotlin.random.Random
  * both summoning and capture). Town functions stay shortcut panels.
  * The run is session-only; bag, storage and maxDepth persist. */
 data class DungeonEnemy(
-    val foe: WildMonster, val hp: Int, val x: Int, val y: Int
+    val foe: WildMonster, val hp: Int, val x: Int, val y: Int,
+    /** Turns left unable to act (grass/thunder skills). */
+    val sleep: Int = 0
 )
 
 data class DungeonFollower(
@@ -334,6 +336,85 @@ object DungeonRules {
         )
     }
 
+    // ------------------------------------------------------------ combat
+
+    /** Attacker elements that beat the defender element. */
+    private val STRONG = setOf(
+        "火" to "草", "草" to "水", "水" to "火",
+        "雷" to "水", "草" to "雷", "光" to "闇", "闇" to "光")
+
+    /** Damage multiplier of an attack element against a defender. */
+    fun effectiveness(atkEl: String, defEl: String): Double = when {
+        (atkEl to defEl) in STRONG -> 1.5
+        (defEl to atkEl) in STRONG -> 0.67
+        else -> 1.0
+    }
+
+    fun effDamage(base: Int, atkEl: String, defEl: String): Int =
+        (base * effectiveness(atkEl, defEl)).toInt().coerceAtLeast(1)
+
+    fun effNote(atkEl: String, defEl: String): String =
+        when (effectiveness(atkEl, defEl)) {
+            1.5 -> " 効果ばつぐん！"
+            0.67 -> " いまひとつ…"
+            else -> ""
+        }
+
+    /** The signature skill every monster of an element carries. */
+    fun skillName(element: String): String = when (element) {
+        "火" -> "かえん"
+        "水" -> "いやしのしずく"
+        "草" -> "ねむりごな"
+        "雷" -> "しびれ"
+        "光" -> "きらめき"
+        "闇" -> "あんこく"
+        else -> "なし"
+    }
+
+    fun skillNote(skill: String?): String =
+        if (skill != null) " スキル「" + skill + "」！" else ""
+
+    /** Outcome of one attack roll. */
+    class HitResult(val dmg: Int, val skill: String?,
+        val sleep: Int, val drain: Int)
+
+    /**
+     * Rolls one attack: element effectiveness, then the attacker's
+     * element skill. Status skills (sleep) only apply when the
+     * defender is a dungeon enemy ([canStatus]); [attackerHpFrac]
+     * drives the darkness skill (stronger while hurt).
+     */
+    fun rollHit(base: Int, atkEl: String, defEl: String,
+        rng: Random, canStatus: Boolean,
+        attackerHpFrac: Double = 1.0): HitResult {
+        var dmg = effDamage(base, atkEl, defEl)
+        var skill: String? = null
+        var sleep = 0
+        var drain = 0
+        when (atkEl) {
+            "火" -> if (rng.nextInt(100) < 25) {
+                dmg = (dmg * 1.7).toInt(); skill = "かえん"
+            }
+            "水" -> if (rng.nextInt(100) < 30) {
+                drain = dmg; skill = "いやしのしずく"
+            }
+            "草" -> if (canStatus && rng.nextInt(100) < 25) {
+                sleep = 2; skill = "ねむりごな"
+            }
+            "雷" -> if (canStatus && rng.nextInt(100) < 25) {
+                sleep = 1; skill = "しびれ"
+            }
+            "光" -> if (rng.nextInt(100) < 25) {
+                dmg = (dmg * 1.2).toInt(); drain = dmg / 2
+                skill = "きらめき"
+            }
+            "闇" -> if (attackerHpFrac < 0.5) {
+                dmg = (dmg * 1.4).toInt(); skill = "あんこく"
+            }
+        }
+        return HitResult(dmg.coerceAtLeast(1), skill, sleep, drain)
+    }
+
     /** Adds one to the encyclopedia defeat count. Exposed for tests. */
     fun recordKill(state: QuestState, species: String): QuestState =
         state.copy(dexKills = state.dexKills +
@@ -412,13 +493,28 @@ object DungeonRules {
                 .minByOrNull { manh(f.x, f.y, it.x, it.y) }
                 ?.takeIf { manh(f.x, f.y, it.x, it.y) == 1 }
             if (foe != null) {
-                val dmg = 4 + f.monster.level
-                val hp = (foe.hp - dmg).coerceAtLeast(0)
-                run = run.copy(enemies = run.enemies.map {
-                    if (it === foe) it.copy(hp = hp) else it
-                })
+                val hit = rollHit(f.monster.attack, f.monster.element,
+                    foe.foe.element, rng, canStatus = true,
+                    if (f.monster.maxHp > 0)
+                        f.hp.toDouble() / f.monster.maxHp else 1.0)
+                val hp = (foe.hp - hit.dmg).coerceAtLeast(0)
+                run = run.copy(
+                    enemies = run.enemies.map {
+                        if (it === foe) it.copy(hp = hp,
+                            sleep = maxOf(it.sleep, hit.sleep)) else it
+                    },
+                    followers = run.followers.map {
+                        if (it.monster.id == f.monster.id) it.copy(hp =
+                            (it.hp + hit.drain)
+                                .coerceAtMost(it.monster.maxHp))
+                        else it
+                    })
+                cur = run.followers.firstOrNull {
+                    it.monster.id == f.monster.id } ?: cur
                 run = say(run, f.monster.species + " の攻撃！ " +
-                    foe.foe.species + " に " + dmg)
+                    foe.foe.species + " に " + hit.dmg +
+                    effNote(f.monster.element, foe.foe.element) +
+                    skillNote(hit.skill))
                 next = next.copy(dungeonRun = run)
                 if (hp <= 0) {
                     next = killReward(next, run, foe, rng)
@@ -462,6 +558,9 @@ object DungeonRules {
         val moved = mutableListOf<DungeonEnemy>()
         for (e in run.enemies) {
             if (e.hp <= 0) { moved += e; continue }
+            if (e.sleep > 0) {
+                moved += e.copy(sleep = e.sleep - 1); continue
+            }
             // Nearest target: leader (index -1) or a follower index.
             data class T(val idx: Int, val x: Int, val y: Int, val d: Int)
             val targets = mutableListOf(T(-1, run.px, run.py,
@@ -473,10 +572,18 @@ object DungeonRules {
             val t = targets.minByOrNull { it.d }!!
             if (t.d == 1) {
                 if (t.idx == -1) {
-                    val hp = (run.hp - e.foe.attack).coerceAtLeast(0)
+                    val hit = rollHit(e.foe.attack, e.foe.element,
+                        state.companion.element, rng, canStatus = false,
+                        if (e.foe.maxHp > 0)
+                            e.hp.toDouble() / e.foe.maxHp else 1.0)
+                    val hp = (run.hp - hit.dmg).coerceAtLeast(0)
                     run = say(run.copy(hp = hp),
-                        e.foe.species + " の攻撃！ HP-" + e.foe.attack)
-                    moved += e
+                        e.foe.species + " の攻撃！ HP-" + hit.dmg +
+                        effNote(e.foe.element, state.companion.element) +
+                        skillNote(hit.skill))
+                    moved += if (hit.drain > 0) e.copy(hp =
+                        (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
+                        else e
                     if (hp <= 0) {
                         return state.copy(dungeonRun = say(
                             run.copy(active = false, enemies = moved +
@@ -485,7 +592,11 @@ object DungeonRules {
                     }
                 } else {
                     val f = run.followers[t.idx]
-                    val hp = (f.hp - e.foe.attack).coerceAtLeast(0)
+                    val hit = rollHit(e.foe.attack, e.foe.element,
+                        f.monster.element, rng, canStatus = false,
+                        if (e.foe.maxHp > 0)
+                            e.hp.toDouble() / e.foe.maxHp else 1.0)
+                    val hp = (f.hp - hit.dmg).coerceAtLeast(0)
                     run = if (hp <= 0) {
                         say(run.copy(followers = run.followers - f),
                             f.monster.species + " は倒れた… 街で休んでいる")
@@ -493,9 +604,13 @@ object DungeonRules {
                         say(run.copy(followers = run.followers.map {
                             if (it === f) it.copy(hp = hp) else it
                         }), e.foe.species + " の攻撃！ " +
-                            f.monster.species + " に " + e.foe.attack)
+                            f.monster.species + " に " + hit.dmg +
+                            effNote(e.foe.element, f.monster.element) +
+                            skillNote(hit.skill))
                     }
-                    moved += e
+                    moved += if (hit.drain > 0) e.copy(hp =
+                        (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
+                        else e
                 }
                 continue
             }
@@ -541,13 +656,20 @@ object DungeonRules {
 
     private fun strike(state: QuestState, runIn: DungeonRun,
         target: DungeonEnemy, rng: Random): QuestState {
-        val dmg = playerAttack(state)
-        val hp = (target.hp - dmg).coerceAtLeast(0)
-        var run = runIn.copy(enemies = runIn.enemies.map {
-            if (it === target) it.copy(hp = hp) else it
-        })
+        val hit = rollHit(playerAttack(state), state.companion.element,
+            target.foe.element, rng, canStatus = true)
+        val hp = (target.hp - hit.dmg).coerceAtLeast(0)
+        var run = runIn.copy(
+            enemies = runIn.enemies.map {
+                if (it === target) it.copy(hp = hp,
+                    sleep = maxOf(it.sleep, hit.sleep)) else it
+            },
+            hp = (runIn.hp + hit.drain).coerceAtMost(MAX_HP))
         run = if (hp <= 0) run
-            else say(run, target.foe.species + " に " + dmg + " ダメージ")
+            else say(run, target.foe.species + " に " + hit.dmg +
+                " ダメージ" +
+                effNote(state.companion.element, target.foe.element) +
+                skillNote(hit.skill))
         var next = state.copy(dungeonRun = run)
         if (hp <= 0) next = killReward(next, run, target, rng)
         return endTurn(next, rng, runIn.px to runIn.py)
