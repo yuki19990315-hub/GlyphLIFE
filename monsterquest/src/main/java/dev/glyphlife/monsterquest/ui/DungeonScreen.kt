@@ -120,6 +120,28 @@ private fun TownHome(
             DotText("B1F", dot = 2.2.dp, color = Color.White,
                 dimColor = Color(0x55FFFFFF))
         }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Button(onClick = {
+                onState(DungeonRules.start(state, area = "forest"))
+            }, modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF2E7D32),
+                    contentColor = Color.White)) {
+                Text("もりへ出発", fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                onState(DungeonRules.start(state, area = "ocean"))
+            }, modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF1565C0),
+                    contentColor = Color.White)) {
+                Text("うみへ出発", fontWeight = FontWeight.Bold)
+            }
+        }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth()) {
             ShortcutCard("01", "編成", "パーティ変更", false,
@@ -455,10 +477,10 @@ private fun DungeonField(
                     }
                 }.toMap()
             }
-            val mapBitmap = remember(run.grid, depthT, run.depth) {
+            val mapBitmap = remember(run.grid, depthT, run.depth, run.area) {
                 val cell = DungeonTiles.CELL
                 android.graphics.Bitmap.createBitmap(
-                    DungeonTiles.renderMap(run.grid, depthT, run.depth),
+                    DungeonTiles.renderMap(run.grid, depthT, run.depth, run.area),
                     DungeonRules.MAP_W * cell,
                     DungeonRules.MAP_H * cell,
                     android.graphics.Bitmap.Config.ARGB_8888
