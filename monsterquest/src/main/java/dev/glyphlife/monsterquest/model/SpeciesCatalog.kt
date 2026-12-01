@@ -93,12 +93,21 @@ object SpeciesCatalog {
         "ペンギン", "アザラシ", "カメ", "タコ", "サメ", "カエル",
         "スライム")
 
-    /** The species pool for an exploration area. The cave keeps
-     *  the full catalogue. */
+    /** Species living only in the cave area: the living weapons
+     *  and tools, plus the ruins' strange residents. */
+    private val CAVE_NAMES = setOf(
+        "つるぎ", "カタナ", "ダガー", "やり", "おの", "ハンマー",
+        "たて", "ゆみ", "ブーメラン", "まほうのホウキ", "ランタン",
+        "まどうしょ",
+        "ゆうれい", "ロボット", "ユニコーン", "ゾウ")
+
+    /** The species pool for an exploration area. Pools are
+     *  exclusive (only the frog lives in both forest and ocean),
+     *  so completing the catalogue means visiting every area. */
     fun pool(area: String): List<SpeciesDef> = when (area) {
         "forest" -> all.filter { it.name in FOREST_NAMES }
         "ocean" -> all.filter { it.name in OCEAN_NAMES }
-        else -> all
+        else -> all.filter { it.name in CAVE_NAMES }
     }
 
     fun random(rng: kotlin.random.Random, area: String): SpeciesDef {

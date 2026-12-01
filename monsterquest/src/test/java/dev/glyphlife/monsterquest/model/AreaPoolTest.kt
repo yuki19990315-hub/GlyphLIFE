@@ -26,9 +26,25 @@ class AreaPoolTest {
     }
 
     @Test
-    fun cavePoolIsFullCatalogue() {
-        assertEquals(SpeciesCatalog.all.size,
-            SpeciesCatalog.pool("cave").size)
+    fun cavePoolHasOnlyCaveSpecies() {
+        val pool = SpeciesCatalog.pool("cave")
+        assertEquals(16, pool.size)
+        assertTrue(pool.any { it.name == "つるぎ" })
+        assertTrue(pool.none { it.name == "キノコ" })
+        assertTrue(pool.none { it.name == "サメ" })
+    }
+
+    @Test
+    fun poolsAreExclusiveAndCoverTheCatalogue() {
+        val cave = SpeciesCatalog.pool("cave").map { it.name }.toSet()
+        val forest = SpeciesCatalog.pool("forest").map { it.name }.toSet()
+        val ocean = SpeciesCatalog.pool("ocean").map { it.name }.toSet()
+        assertTrue(cave.intersect(forest).isEmpty())
+        assertTrue(cave.intersect(ocean).isEmpty())
+        // Only the frog lives in two areas.
+        assertEquals(setOf("カエル"), forest.intersect(ocean))
+        assertEquals(SpeciesCatalog.all.map { it.name }.toSet(),
+            cave union forest union ocean)
     }
 
     @Test
