@@ -117,6 +117,8 @@ data class QuestState(
      *  in the mystery-dungeon mode. */
     val dexSeen: Set<String> = emptySet(),
     val dexOwned: Set<String> = emptySet(),
+    /** Encyclopedia milestone tiers already paid out (10 species each). */
+    val dexRewardsClaimed: Int = 0,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
