@@ -69,15 +69,32 @@ object DungeonRules {
 
     val ITEM_KINDS = setOf("POTION", "POWER", "WARP", "APPLE")
 
+    /** Throwable elemental orbs: they lay fields where they land. */
+    val ORB_KINDS = listOf("ORB_FIRE", "ORB_WATER", "ORB_GRASS",
+        "ORB_THUNDER", "ORB_LIGHT", "ORB_DARK")
+
+    fun orbElement(kind: String): String? = when (kind) {
+        "ORB_FIRE" -> "火"; "ORB_WATER" -> "水"; "ORB_GRASS" -> "草"
+        "ORB_THUNDER" -> "雷"; "ORB_LIGHT" -> "光"; "ORB_DARK" -> "闇"
+        else -> null
+    }
+
     fun itemLabel(kind: String): String = when (kind) {
         "POTION" -> "回復薬"
         "POWER" -> "ちからのタネ"
         "WARP" -> "帰還のオーブ"
         "APPLE" -> "リンゴ"
+        "ORB_FIRE" -> "ほのおの玉"
+        "ORB_WATER" -> "みずの玉"
+        "ORB_GRASS" -> "くさの玉"
+        "ORB_THUNDER" -> "かみなりの玉"
+        "ORB_LIGHT" -> "ひかりの玉"
+        "ORB_DARK" -> "やみの玉"
         else -> kind
     }
 
     fun itemPrice(kind: String): Int = when (kind) {
+        in ORB_KINDS -> 60
         "POTION" -> 30
         "POWER" -> 80
         "WARP" -> 50
@@ -251,7 +268,8 @@ object DungeonRules {
             } ?: (goal.cx to goal.cy)
             enemies += DungeonEnemy(boss, boss.maxHp, spot.first, spot.second)
         }
-        val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP")
+        val kinds = listOf("POTION", "APPLE", "APPLE", "POWER", "WARP",
+            "ORB_GRASS", "ORB_FIRE", "ORB_WATER")
         val itemCount = if (kind == "treasure") rng.nextInt(6, 8)
             else rng.nextInt(2, 4)
         val items = (0 until itemCount).mapNotNull {
@@ -1430,8 +1448,68 @@ object DungeonRules {
                 )
                 endTurn(buffed, rng, run.px to run.py)
             }
-            else -> state
+            else -> {
+                val el = orbElement(kind)
+                if (el == null) state
+                else throwOrb(base, kind, el, rng)
+            }
         }
+    }
+
+    /**
+     * Throws an elemental orb item: it flies like a ranged shot
+     * (4 tiles, walls block) with a small burst, and lays the
+     * element's field where it lands. The item is already removed
+     * from the bag by [useItem]. One turn.
+     */
+    private fun throwOrb(state: QuestState, kind: String,
+        element: String, rng: Random): QuestState {
+        val run = state.dungeonRun
+        var endX = run.px; var endY = run.py
+        var target: DungeonEnemy? = null
+        for (s in 1..4) {
+            val nx = run.px + run.faceX * s
+            val ny = run.py + run.faceY * s
+            if (!walkable(run, nx, ny)) break
+            endX = nx; endY = ny
+            target = run.enemies.firstOrNull {
+                it.hp > 0 && it.x == nx && it.y == ny
+            }
+            if (target != null) break
+        }
+        var next = state
+        var r = say(run, itemLabel(kind) + "を投げた！")
+        if (target != null) {
+            val hit = rollHit(8, element, target.foe.element, rng,
+                canStatus = true)
+            val hp = (target.hp - hit.dmg).coerceAtLeast(0)
+            r = r.copy(
+                enemies = r.enemies.map {
+                    if (it === target) it.copy(hp = hp,
+                        sleep = maxOf(it.sleep, hit.sleep)) else it
+                },
+                hp = (r.hp + hit.drain).coerceAtMost(MAX_HP))
+            next = next.copy(dungeonRun = r)
+            if (hp <= 0) {
+                next = killReward(next, r, target, rng)
+                r = next.dungeonRun
+            }
+            r = layField(r, element, target.x, target.y)
+        } else if (endX != run.px || endY != run.py) {
+            r = layField(r, element, endX, endY)
+        }
+        next = next.copy(dungeonRun = r)
+        if (element == "雷" && r.fields.any {
+            it.kind == "WATER" && cheb(it.x, it.y, endX, endY) <= 1
+        }) {
+            next = next.copy(dungeonRun = say(next.dungeonRun,
+                "感電！"))
+            next = applyShock(next, endX, endY, rng)
+            if (!next.dungeonRun.active) return next
+        }
+        next = resolveReactions(next, rng)
+        if (!next.dungeonRun.active) return next
+        return endTurn(next, rng, run.px to run.py)
     }
 
     fun giveUp(state: QuestState): QuestState {

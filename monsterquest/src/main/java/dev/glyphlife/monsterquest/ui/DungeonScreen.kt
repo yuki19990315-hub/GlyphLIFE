@@ -428,6 +428,7 @@ private fun HowToPanel() {
             "闇は他の属性と相殺する。闇の床は闇属性を回復し他を蝕む。毒を重ねると周りに広がる",
             "フロアは毎回違う: 宝物(金塊+80G)、泉(立つと回復)、毒沼、モンスターハウス、迷路、大広間が出る",
             "金のダイヤは祭壇。踏むと祝福(回復/攻撃+2/全回復)が受けられる",
+            "属性玉は投げると着弾点にその属性の床ができる。店で60G、フロアにも落ちてる",
             "全種が属性スキル持ち: かえん(火)、いやしのしずく(水)、ねむりごな(草)、しびれ(雷)、きらめき(光)、あんこく(闇・HP半分以下で強化)"
         )
         for (line in lines) {
@@ -542,7 +543,8 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
 private fun ItemShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
     Column {
         PanelHeader("03", "アイテム屋")
-        for (kind in listOf("APPLE", "POTION", "WARP", "POWER")) {
+        for (kind in listOf("APPLE", "POTION", "WARP", "POWER") +
+            DungeonRules.ORB_KINDS) {
             val price = DungeonRules.itemPrice(kind)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp),
@@ -672,7 +674,8 @@ private fun DungeonField(
             fun sx(cx: Int) = (cx - camX) * tilePx
             fun sy(cy: Int) = (cy - camY) * tilePx
             val itemBitmaps = remember {
-                DungeonRules.ITEM_KINDS.mapNotNull { kind ->
+                (DungeonRules.ITEM_KINDS +
+                    DungeonRules.ORB_KINDS).mapNotNull { kind ->
                     ItemArt.pixels(kind)?.let { px ->
                         kind to android.graphics.Bitmap.createBitmap(
                             px, 64, 64,
