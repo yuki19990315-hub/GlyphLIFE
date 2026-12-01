@@ -530,6 +530,7 @@ private fun DungeonField(
                                 x0 + tilePx / 2, y0 + tilePx / 2),
                             style = Stroke(width = 3f))
                     }
+                }
             }
             for (e in run.enemies) {
                 if (e.hp <= 0) continue
