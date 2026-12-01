@@ -455,10 +455,10 @@ private fun DungeonField(
                     }
                 }.toMap()
             }
-            val mapBitmap = remember(run.grid, depthT) {
+            val mapBitmap = remember(run.grid, depthT, run.depth) {
                 val cell = DungeonTiles.CELL
                 android.graphics.Bitmap.createBitmap(
-                    DungeonTiles.renderMap(run.grid, depthT),
+                    DungeonTiles.renderMap(run.grid, depthT, run.depth),
                     DungeonRules.MAP_W * cell,
                     DungeonRules.MAP_H * cell,
                     android.graphics.Bitmap.Config.ARGB_8888
