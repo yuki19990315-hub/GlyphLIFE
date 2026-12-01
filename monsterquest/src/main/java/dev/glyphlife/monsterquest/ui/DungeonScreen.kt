@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
+import dev.glyphlife.monsterquest.pixel.ItemArt
 import androidx.compose.ui.unit.dp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
@@ -444,6 +445,16 @@ private fun DungeonField(
                 .coerceIn(0, DungeonRules.MAP_H - vh)
             fun sx(cx: Int) = (cx - camX) * tilePx
             fun sy(cy: Int) = (cy - camY) * tilePx
+            val itemBitmaps = remember {
+                DungeonRules.ITEM_KINDS.mapNotNull { kind ->
+                    ItemArt.pixels(kind)?.let { px ->
+                        kind to android.graphics.Bitmap.createBitmap(
+                            px, 64, 64,
+                            android.graphics.Bitmap.Config.ARGB_8888
+                        ).asImageBitmap()
+                    }
+                }.toMap()
+            }
             val mapBitmap = remember(run.grid, depthT) {
                 val cell = DungeonTiles.CELL
                 android.graphics.Bitmap.createBitmap(
@@ -502,37 +513,18 @@ private fun DungeonField(
                     drawCircle(Color(0x22FFFFFF), radius = tilePx * 0.48f,
                         center = Offset(
                             x0 + tilePx / 2, y0 + tilePx / 2))
-                    when (item.kind) {
-                        "POTION" -> {
-                            drawRect(Color(0xFFF5F5F5),
-                                topLeft = Offset(
-                                    x0 + tilePx * 0.3f, y0 + tilePx * 0.3f),
-                                size = Size(tilePx * 0.4f, tilePx * 0.4f))
-                            drawLine(DRed,
-                                Offset(x0 + tilePx * 0.5f,
-                                    y0 + tilePx * 0.35f),
-                                Offset(x0 + tilePx * 0.5f,
-                                    y0 + tilePx * 0.65f), strokeWidth = 3f)
-                            drawLine(DRed,
-                                Offset(x0 + tilePx * 0.35f,
-                                    y0 + tilePx * 0.5f),
-                                Offset(x0 + tilePx * 0.65f,
-                                    y0 + tilePx * 0.5f), strokeWidth = 3f)
-                        }
-                        "APPLE" -> {
-                            drawCircle(DRed, radius = tilePx * 0.22f,
-                                center = Offset(
-                                    x0 + tilePx / 2, y0 + tilePx * 0.55f))
-                            drawCircle(Color(0xFF3F7A3F),
-                                radius = tilePx * 0.09f,
-                                center = Offset(
-                                    x0 + tilePx * 0.58f, y0 + tilePx * 0.3f))
-                        }
-                        "POWER" -> drawRect(DRed,
-                            topLeft = Offset(
-                                x0 + tilePx * 0.32f, y0 + tilePx * 0.32f),
-                            size = Size(tilePx * 0.36f, tilePx * 0.36f))
-                        else -> drawCircle(Color(0xFFF5F5F5),
+                    val bmp = itemBitmaps[item.kind]
+                    if (bmp != null) {
+                        val s = tilePx * 0.66f
+                        drawImage(
+                            image = bmp,
+                            dstOffset = IntOffset(
+                                (x0 + (tilePx - s) / 2).roundToInt(),
+                                (y0 + (tilePx - s) / 2).roundToInt()),
+                            dstSize = IntSize(s.toInt(), s.toInt()),
+                            filterQuality = FilterQuality.None)
+                    } else {
+                        drawCircle(Color(0xFFF5F5F5),
                             radius = tilePx * 0.2f,
                             center = Offset(
                                 x0 + tilePx / 2, y0 + tilePx / 2),
