@@ -165,6 +165,31 @@ private fun TownHome(
             (state.maxDepthByArea["ocean"] ?: 0) + "F",
             color = DMuted, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.height(14.dp))
+        if (panel != TownPanel.NONE) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { panel = TownPanel.NONE },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF23232E),
+                        contentColor = DText)) {
+                    Text("← 町に戻る", fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(when (panel) {
+                    TownPanel.PARTY -> "編成"
+                    TownPanel.STORAGE -> "預ける"
+                    TownPanel.ITEM_SHOP -> "アイテム屋"
+                    TownPanel.WEAPON_SHOP -> "武器屋"
+                    TownPanel.DEX -> "図鑑"
+                    TownPanel.RECORDS -> "記録"
+                    TownPanel.HOWTO -> "遊び方"
+                    TownPanel.NONE -> ""
+                }, color = DText,
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        if (panel == TownPanel.NONE) {
         Row(Modifier.fillMaxWidth()) {
             ShortcutCard("01", "編成", "パーティ変更", false,
                 Modifier.weight(1f)) { panel = TownPanel.PARTY }
@@ -203,6 +228,7 @@ private fun TownHome(
                 Modifier.weight(1f)) { panel = TownPanel.DEX }
             Spacer(Modifier.width(10.dp))
             Spacer(Modifier.weight(1f))
+        }
         }
         Spacer(Modifier.height(16.dp))
         when (panel) {

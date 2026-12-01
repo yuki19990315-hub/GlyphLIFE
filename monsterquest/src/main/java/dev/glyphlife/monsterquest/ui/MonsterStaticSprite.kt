@@ -29,10 +29,11 @@ fun MonsterStaticSprite(
 ) {
     val sprite = remember(monster, store, revision, direction) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
-        // Hand-drawn species use their own directional views (the
-        // generic morph breaks on high-contrast designs).
-        val handDir = if (store == null &&
-            monster.designSeed == "forge-v1" &&
+        // Species with authored art use their own directional views:
+        // the generic DirectionalSprite morph shifts face details
+        // sideways and mangles generated faces in profile, so it is
+        // only a fallback for non-authored (custom/store) art.
+        val handDir = if (monster.designSeed == "forge-v1" &&
             dev.glyphlife.monsterquest.pixel.HandArt.has(monster.species))
             dev.glyphlife.monsterquest.pixel.HandArt
                 .renderDir(monster, direction) else null
