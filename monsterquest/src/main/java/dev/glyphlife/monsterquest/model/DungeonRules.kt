@@ -56,7 +56,7 @@ data class FxEvent(val kind: String, val x: Int, val y: Int)
 
 data class DungeonRun(
     val active: Boolean = false,
-    /** Exploration area: "cave", "forest" or "ocean". */
+    /** Exploration area: "cave", "forest", "ocean" or "volcano". */
     val area: String = "cave",
     val depth: Int = 1,
     val grid: List<String> = emptyList(),
@@ -433,9 +433,22 @@ object DungeonRules {
             taken += c
             fields += FieldTile("POISON", c.first, c.second, 999)
         }
+        // Volcano floors are dotted with lava pools: permanent
+        // fire fields (fire actors are immune by the field
+        // rules). They keep clear of the stairs and the start.
+        if (area == "volcano") {
+            val avoid = taken + (start.cx to start.cy) +
+                (goal.cx to goal.cy)
+            repeat(rng.nextInt(4, 7)) {
+                val c = freeCell(false, avoid) ?: return@repeat
+                taken += c
+                fields += FieldTile("FIRE", c.first, c.second, 999)
+            }
+        }
         var entry = "B" + depth + "F に降りた" +
             if (kind != "normal") "。" + floorKindName(kind) + "だ！"
             else ""
+        if (area == "volcano") entry += "。溶岩が煮えたぎっている…"
         if (isFinalBossDepth(depth)) entry += "。深淵の王が現れた…！"
         if (enemies.any { it.foe.rare })
             entry += " レアな個体だ！キラキラしている"
@@ -519,6 +532,7 @@ object DungeonRules {
     private fun entryMessage(area: String): String = when (area) {
         "forest" -> "もりに入った！ 階段（▼）を探そう"
         "ocean" -> "うみに入った！ 階段（▼）を探そう"
+        "volcano" -> "かざんに入った！ 溶岩に気をつけろ。階段（▼）を探そう"
         else -> "ダンジョンに入った！ 階段（▼）を探そう"
     }
 
@@ -1776,6 +1790,8 @@ object DungeonRules {
             var msg = "B" + descended.depth + "F に降りた"
             if (floor.floorKind != "normal")
                 msg += "。" + floorKindName(floor.floorKind) + "だ！"
+            if (descended.area == "volcano")
+                msg += "。溶岩が煮えたぎっている…"
             if (descended.depth % 5 == 0) msg += "。強い気配がする…"
             if (isFinalBossDepth(descended.depth))
                 msg += "。深淵の王が現れた…！"
