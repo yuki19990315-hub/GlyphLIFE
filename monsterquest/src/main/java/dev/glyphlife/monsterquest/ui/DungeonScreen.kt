@@ -259,11 +259,22 @@ private fun TownHome(
                 Text("うみへ出発", fontWeight = FontWeight.Bold)
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = {
+            onState(DungeonRules.start(state, area = "volcano"))
+        }, modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(6.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFE65100),
+                contentColor = Color.White)) {
+            Text("かざんへ出発", fontWeight = FontWeight.Bold)
+        }
         Spacer(Modifier.height(6.dp))
         Text("最深記録　どうくつ B" +
             (state.maxDepthByArea["cave"] ?: 0) + "F　もり B" +
             (state.maxDepthByArea["forest"] ?: 0) + "F　うみ B" +
-            (state.maxDepthByArea["ocean"] ?: 0) + "F",
+            (state.maxDepthByArea["ocean"] ?: 0) + "F　かざん B" +
+            (state.maxDepthByArea["volcano"] ?: 0) + "F",
             color = DMuted, style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.height(14.dp))
         if (panel != TownPanel.NONE) {
@@ -425,7 +436,8 @@ private fun DexPanel(
         Text("全エリアを回ってコンプリートを目指そう",
             color = DMuted, style = MaterialTheme.typography.labelSmall)
         for ((area, label) in listOf(
-            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ")) {
+            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ",
+            "volcano" to "かざん")) {
             val pool = SpeciesCatalog.pool(area)
             Spacer(Modifier.height(10.dp))
             Text(label + "　" +
@@ -496,7 +508,8 @@ private fun RecordsPanel(state: QuestState) {
         Text("エリア別 最深記録", color = DText,
             style = MaterialTheme.typography.titleSmall)
         for ((area, label) in listOf(
-            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ")) {
+            "cave" to "どうくつ", "forest" to "もり", "ocean" to "うみ",
+            "volcano" to "かざん")) {
             Text(label + "　B" + (state.maxDepthByArea[area] ?: 0) + "F",
                 color = DText, style = MaterialTheme.typography.bodyMedium)
         }
@@ -547,6 +560,7 @@ private fun HowToPanel() {
             "敵にぶつかると攻撃。倒すと15%で仲間になる",
             "仲間は後ろについてきて一緒に戦う。敵を倒すと経験値が入り、レベルで強くなる",
             "エリアごとに出る種が違う。5階ごとに専用ボスが待つ",
+            "かざん: 溶岩だまり（炎の床）が点在する。立つと毎ターン燃えるが、火属性は平気。火の種が多く集まる",
             "図鑑は発見だけだとグレー。仲間にすると詳細と討伐数が見える",
             "仲間にした種が10種増えるごとにご褒美のお金がもらえる",
             "B2F到達でアイテム屋、B4F到達で武器屋が開く",

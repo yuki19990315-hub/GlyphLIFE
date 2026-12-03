@@ -86,7 +86,9 @@ object SpeciesCatalog {
         "forest" to SpeciesDef("マンドラキング", "草",
             MonsterBodyType.GOLEM, 55, 7),
         "ocean" to SpeciesDef("クラーケン", "水",
-            MonsterBodyType.SPIRIT, 58, 8))
+            MonsterBodyType.SPIRIT, 58, 8),
+        "volcano" to SpeciesDef("マグマキング", "火",
+            MonsterBodyType.GOLEM, 62, 7))
 
     fun bossFor(area: String): SpeciesDef =
         BOSSES[area] ?: BOSSES.getValue("cave")
@@ -113,6 +115,15 @@ object SpeciesCatalog {
         "ペンギン", "アザラシ", "カメ", "タコ", "サメ", "カエル",
         "スライム")
 
+    /** Species living in the volcano area: every fire species,
+     *  plus rock-bodied golems, the desert cactus, the cave bat
+     *  and the serpent. Unlike the first three areas the volcano
+     *  pool overlaps its neighbours — heat draws a mixed fauna. */
+    private val VOLCANO_NAMES = setOf(
+        "トラ", "キツネ", "サソリ", "おの", "ランタン",
+        "チューリップ", "カボチャ",
+        "ハンマー", "たて", "サボテン", "コウモリ", "ヘビ")
+
     /** Species living only in the cave area: the living weapons
      *  and tools, plus the ruins' strange residents. */
     private val CAVE_NAMES = setOf(
@@ -121,12 +132,14 @@ object SpeciesCatalog {
         "まどうしょ",
         "ゆうれい", "ロボット", "ユニコーン", "ゾウ")
 
-    /** The species pool for an exploration area. Pools are
-     *  exclusive (only the frog lives in both forest and ocean),
-     *  so completing the catalogue means visiting every area. */
+    /** The species pool for an exploration area. The cave,
+     *  forest and ocean pools are exclusive (only the frog lives
+     *  in both forest and ocean), so completing the catalogue
+     *  means visiting every area; the volcano pool overlaps. */
     fun pool(area: String): List<SpeciesDef> = when (area) {
         "forest" -> all.filter { it.name in FOREST_NAMES }
         "ocean" -> all.filter { it.name in OCEAN_NAMES }
+        "volcano" -> all.filter { it.name in VOLCANO_NAMES }
         else -> all.filter { it.name in CAVE_NAMES }
     }
 
