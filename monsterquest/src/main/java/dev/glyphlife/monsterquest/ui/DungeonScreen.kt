@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import dev.glyphlife.monsterquest.pixel.DotomataArt
 import dev.glyphlife.monsterquest.pixel.DungeonLight
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import dev.glyphlife.monsterquest.pixel.ItemArt
@@ -73,6 +74,22 @@ private fun fxFrameMs(kind: String): Long =
 
 private fun fxDurationMs(kind: String): Long =
     ParticleFx.frameCount(kind) * fxFrameMs(kind)
+
+/** A one-shot combat motion playing over a dungeon cell. */
+private data class ActiveMotion(
+    val motion: String, val x: Int, val y: Int,
+    val species: String, val startMs: Long
+)
+
+/** One combat-motion frame every 100ms; the down pose is a
+ *  single frame held long enough to read. */
+private fun motionFrameMs(): Long = 100L
+
+private fun motionDurationMs(m: ActiveMotion): Long {
+    val frames = DotomataArt.frameCount(m.species, m.motion)
+    return maxOf(frames * motionFrameMs(),
+        if (m.motion == DungeonRules.MOTION_DOWN) 500L else 300L)
+}
 
 /** Main mode: mystery-dungeon field plus town shortcut panels. */
 @Composable
@@ -970,6 +987,49 @@ private fun DungeonField(
             delay(30)
         }
     }
+    // One-shot combat motions: the same mailbox pattern as the
+    // particle effects. Each new list (by identity) is captured
+    // once and played over the actors, then pruned when its
+    // frames end. Playback is purely visual — the turn has
+    // already resolved and the player may act again at once.
+    var activeMotions by remember {
+        mutableStateOf<List<ActiveMotion>>(emptyList())
+    }
+    var lastMotions by remember {
+        mutableStateOf<List<MotionEvent>>(emptyList())
+    }
+    if (run.motions !== lastMotions) {
+        lastMotions = run.motions
+        if (run.motions.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            activeMotions = activeMotions + run.motions.map {
+                ActiveMotion(it.motion, it.x, it.y, it.species, now)
+            }
+        }
+    }
+    var motionNow by remember { mutableStateOf(0L) }
+    LaunchedEffect(activeMotions.isNotEmpty()) {
+        while (activeMotions.isNotEmpty()) {
+            motionNow = System.currentTimeMillis()
+            activeMotions = activeMotions.filter {
+                motionNow - it.startMs < motionDurationMs(it)
+            }
+            if (activeMotions.isEmpty()) break
+            delay(50)
+        }
+    }
+    // The motion playing on one tile, if any (the latest event
+    // wins); species without that dotomata motion are ignored so
+    // their idle view shows instead.
+    fun motionAt(x: Int, y: Int): ActiveMotion? =
+        activeMotions.lastOrNull { it.x == x && it.y == y &&
+            DotomataArt.frameCount(it.species, it.motion) > 0 }
+    fun motionFrame(m: ActiveMotion): Int {
+        val n = DotomataArt.frameCount(m.species, m.motion)
+        if (n <= 0) return 0
+        return ((motionNow - m.startMs) / motionFrameMs())
+            .toInt().coerceIn(0, n - 1)
+    }
     val fxBitmaps = remember {
         ParticleFx.SPRITES.keys.associateWith { kind ->
             (0 until ParticleFx.frameCount(kind)).mapNotNull { fr ->
@@ -1238,7 +1298,11 @@ private fun DungeonField(
                 }
             }
             for (e in run.enemies) {
-                if (e.hp <= 0) continue
+                // A fallen foe stays on the field just long
+                // enough to play its down pose.
+                val eMotion = motionAt(e.x, e.y)
+                if (e.hp <= 0 && eMotion?.motion !=
+                    DungeonRules.MOTION_DOWN) continue
                 if (e.x !in camX until camX + vw ||
                     e.y !in camY until camY + vh) continue
                 val escale = when {
@@ -1257,12 +1321,15 @@ private fun DungeonField(
                     direction = dirOf(run.px - e.x, run.py - e.y),
                     shadeLevel = if (dark) DungeonLight.level(
                         e.x - run.px, e.y - run.py, lightRadius) else 0,
-                    animated = true)
+                    animated = true,
+                    motion = eMotion?.motion,
+                    motionFrame = eMotion?.let { motionFrame(it) } ?: 0)
             }
             for (f in run.followers) {
                 if (f.hp <= 0) continue
                 if (f.x !in camX until camX + vw ||
                     f.y !in camY until camY + vh) continue
+                val fMotion = motionAt(f.x, f.y)
                 MonsterStaticSprite(f.monster,
                     Modifier.size(tileDp * 1.3f).offset {
                         IntOffset((sx(f.x) - tilePx * 0.15f).roundToInt(),
@@ -1271,7 +1338,37 @@ private fun DungeonField(
                     direction = dirOf(run.px - f.x, run.py - f.y),
                     shadeLevel = if (dark) DungeonLight.level(
                         f.x - run.px, f.y - run.py, lightRadius) else 0,
-                    animated = true)
+                    animated = true,
+                    motion = fMotion?.motion,
+                    motionFrame = fMotion?.let { motionFrame(it) } ?: 0)
+            }
+            // A fallen follower is removed from the party at once,
+            // so its down pose is drawn from the motion event
+            // itself (it carries the species).
+            for (a in activeMotions) {
+                if (a.motion != DungeonRules.MOTION_DOWN) continue
+                if (a.x !in camX until camX + vw ||
+                    a.y !in camY until camY + vh) continue
+                if (run.enemies.any { it.x == a.x && it.y == a.y })
+                    continue
+                if (run.followers.any {
+                        it.hp > 0 && it.x == a.x && it.y == a.y
+                    }) continue
+                if (a.x == run.px && a.y == run.py) continue
+                val ghost = WildMonster(
+                    id = "motion-" + a.x + "-" + a.y,
+                    species = a.species, element = "無",
+                    maxHp = 1, attack = 1,
+                    designSeed = "forge-v1")
+                MonsterStaticSprite(ghost,
+                    Modifier.size(tileDp * 1.3f).offset {
+                        IntOffset((sx(a.x) - tilePx * 0.15f).roundToInt(),
+                            (sy(a.y) - tilePx * 0.15f).roundToInt())
+                    }, store, revision,
+                    direction = dirOf(run.px - a.x, run.py - a.y),
+                    shadeLevel = if (dark) DungeonLight.level(
+                        a.x - run.px, a.y - run.py, lightRadius) else 0,
+                    motion = a.motion, motionFrame = 0)
             }
             // The floor's event NPC (merchant / lost monster):
             // a friendly sprite that never moves or fights.
@@ -1313,12 +1410,15 @@ private fun DungeonField(
                     }
                 }
             }
+            val pMotion = motionAt(run.px, run.py)
             MonsterStaticSprite(playerWild,
                 Modifier.size(tileDp * 1.45f).offset {
                     IntOffset((sx(run.px) - tilePx * 0.225f).roundToInt(),
                         (sy(run.py) - tilePx * 0.225f).roundToInt())
                 }, store, revision,
-                direction = dirOf(run.faceX, run.faceY))
+                direction = dirOf(run.faceX, run.faceY),
+                motion = pMotion?.motion,
+                motionFrame = pMotion?.let { motionFrame(it) } ?: 0)
             // Overlay: enemy HP bars, player ring + facing, frame corners.
             Canvas(Modifier.fillMaxSize()) {
                 for (e in run.enemies) {
