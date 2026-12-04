@@ -51,7 +51,8 @@ object HandArt {
     fun has(species: String): Boolean =
         ART.containsKey(species.removePrefix("ボス")) ||
             ART64.containsKey(species.removePrefix("ボス")) ||
-            GenArt.SPRITES.containsKey(species.removePrefix("ボス"))
+            GenArt.SPRITES.containsKey(species.removePrefix("ボス")) ||
+            DotomataArt.has(species)
 
     fun render(monster: WildMonster): PixelSprite =
         PixelSprite.fromArgb(64, 64, renderData(monster))
@@ -67,10 +68,40 @@ object HandArt {
     /** Species drawn as a right-facing side profile. */
     private val PROFILE_R = setOf("ゾウ")
 
+    /** One frame of a Dotomonga-method (dotomata) species, or null
+     * when the species has no dotomata art. The art is stored
+     * facing left: RIGHT mirrors it, UP/DOWN keep the side view
+     * (the face is never blanked). [motion] selects the motion
+     * (idle / attack / hit / down); the dungeon field loops idle,
+     * the other motions are data-ready for one-shot combat use. */
+    fun renderDotomataFrame(monster: WildMonster,
+        dir: SpriteDir, frame: Int,
+        motion: String = "idle"): PixelSprite? {
+        val name = monster.species.removePrefix("ボス")
+        if (!DotomataArt.has(name)) return null
+        val data = DotomataArt.pixels(name, motion, frame)
+        if (dir != SpriteDir.RIGHT)
+            return PixelSprite.fromArgb(64, 64, data)
+        val out = IntArray(64 * 64)
+        for (y in 0 until 64) for (x in 0 until 64)
+            out[y * 64 + x] = data[y * 64 + (63 - x)]
+        return PixelSprite.fromArgb(64, 64, out)
+    }
+
     fun renderDir(monster: WildMonster,
         dir: SpriteDir): PixelSprite {
         val data = renderData(monster)
         val name = monster.species.removePrefix("ボス")
+        if (DotomataArt.has(name)) {
+            // Dotomata art is a left-facing side view for every
+            // direction except RIGHT (mirrored); see above.
+            if (dir != SpriteDir.RIGHT)
+                return PixelSprite.fromArgb(64, 64, data)
+            val out = IntArray(64 * 64)
+            for (y in 0 until 64) for (x in 0 until 64)
+                out[y * 64 + x] = data[y * 64 + (63 - x)]
+            return PixelSprite.fromArgb(64, 64, out)
+        }
         if (name in PROFILE_L || name in PROFILE_R) {
             val facesLeft = name in PROFILE_L
             val flip = (dir == SpriteDir.RIGHT && facesLeft) ||
@@ -124,6 +155,12 @@ object HandArt {
     private fun renderData(monster: WildMonster): IntArray {
         val key = monster.species.removePrefix("ボス")
         val p = pal(monster.element)
+        if (DotomataArt.has(key)) {
+            // Dotomonga-method art wins over GenArt for its species.
+            val data = DotomataArt.pixels(key, "idle", 0).copyOf()
+            if (monster.isBoss) addCrown(data)
+            return data
+        }
         if (GenArt.SPRITES.containsKey(key)) {
             val spr = GenArt.SPRITES.getValue(key)
             val data = IntArray(64 * 64)

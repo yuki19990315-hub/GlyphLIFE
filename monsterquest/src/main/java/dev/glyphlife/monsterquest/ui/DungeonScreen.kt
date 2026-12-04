@@ -1143,7 +1143,8 @@ private fun DungeonField(
                     }, store, revision,
                     direction = dirOf(run.px - e.x, run.py - e.y),
                     shadeLevel = if (dark) DungeonLight.level(
-                        e.x - run.px, e.y - run.py, lightRadius) else 0)
+                        e.x - run.px, e.y - run.py, lightRadius) else 0,
+                    animated = true)
             }
             for (f in run.followers) {
                 if (f.hp <= 0) continue
@@ -1156,7 +1157,8 @@ private fun DungeonField(
                     }, store, revision,
                     direction = dirOf(run.px - f.x, run.py - f.y),
                     shadeLevel = if (dark) DungeonLight.level(
-                        f.x - run.px, f.y - run.py, lightRadius) else 0)
+                        f.x - run.px, f.y - run.py, lightRadius) else 0,
+                    animated = true)
             }
             // The floor's event NPC (merchant / lost monster):
             // a friendly sprite that never moves or fights.
@@ -1181,7 +1183,8 @@ private fun DungeonField(
                         }, store, revision,
                         shadeLevel = if (dark) DungeonLight.level(
                             ev.x - run.px, ev.y - run.py,
-                            lightRadius) else 0)
+                            lightRadius) else 0,
+                        animated = true)
                     if (ev.kind == "RESCUE") {
                         Text("？",
                             color = Color(0xFFFFC107),
