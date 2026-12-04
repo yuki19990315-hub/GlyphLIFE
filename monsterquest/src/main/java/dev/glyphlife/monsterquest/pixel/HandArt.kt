@@ -71,12 +71,15 @@ object HandArt {
     /** One frame of a Dotomonga-method (dotomata) species, or null
      * when the species has no dotomata art. The art is stored
      * facing left: RIGHT mirrors it, UP/DOWN keep the side view
-     * (the face is never blanked). */
+     * (the face is never blanked). [motion] selects the motion
+     * (idle / attack / hit / down); the dungeon field loops idle,
+     * the other motions are data-ready for one-shot combat use. */
     fun renderDotomataFrame(monster: WildMonster,
-        dir: SpriteDir, frame: Int): PixelSprite? {
+        dir: SpriteDir, frame: Int,
+        motion: String = "idle"): PixelSprite? {
         val name = monster.species.removePrefix("ボス")
         if (!DotomataArt.has(name)) return null
-        val data = DotomataArt.pixels(name, "idle", frame)
+        val data = DotomataArt.pixels(name, motion, frame)
         if (dir != SpriteDir.RIGHT)
             return PixelSprite.fromArgb(64, 64, data)
         val out = IntArray(64 * 64)

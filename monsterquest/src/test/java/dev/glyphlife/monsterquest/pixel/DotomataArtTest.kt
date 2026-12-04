@@ -1,5 +1,6 @@
 package dev.glyphlife.monsterquest.pixel
 
+import dev.glyphlife.monsterquest.model.SpeciesCatalog
 import dev.glyphlife.monsterquest.model.WildMonster
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,12 +10,17 @@ import org.junit.Test
 
 /**
  * Data-integrity and render-path checks for the Dotomonga-method
- * pilot species (スライム / ネコ / トラ): dotomata-built animated
- * sprites bridged into the game's palette format.
+ * full roster: every catalogue species and boss regenerated through
+ * dotomata (generate -> checkpoint -> convert -> parts -> assemble
+ * -> build -> verify) and bridged into the game's palette format
+ * with RLE-packed frames.
  */
 class DotomataArtTest {
 
-    private val pilot = listOf("スライム", "ネコ", "トラ")
+    private val roster: List<String> =
+        SpeciesCatalog.all.map { it.name } +
+            SpeciesCatalog.BOSSES.values.map { it.name } +
+            listOf(SpeciesCatalog.FINAL_BOSS.name)
     private val motions = listOf("idle", "attack", "hit", "down")
 
     private fun monster(species: String) = WildMonster(
@@ -22,43 +28,74 @@ class DotomataArtTest {
         maxHp = 30, attack = 5, designSeed = "forge-v1")
 
     @Test
-    fun pilotSpeciesPresentOthersAbsent() {
-        for (sp in pilot) assertTrue("$sp missing", DotomataArt.has(sp))
-        assertFalse(DotomataArt.has("イヌ"))
-        assertFalse(DotomataArt.has("ゴーレムキング"))
-        assertTrue(HandArt.has("スライム"))
+    fun everySpeciesAndBossPresent() {
+        assertEquals(55, roster.toSet().size)
+        assertEquals(55, DotomataArt.SPRITES.size)
+        for (sp in roster) {
+            assertTrue("$sp missing from DotomataArt",
+                DotomataArt.has(sp))
+            assertTrue("$sp missing from HandArt", HandArt.has(sp))
+        }
+        assertFalse(DotomataArt.has("ドラゴン"))
     }
 
     @Test
     fun frameCountsMatchDotomataTemplates() {
-        for (sp in pilot) {
+        for (sp in roster) {
             assertEquals("$sp idle", 4, DotomataArt.frameCount(sp, "idle"))
-            assertEquals("$sp attack", 6, DotomataArt.frameCount(sp, "attack"))
+            assertEquals("$sp attack", 6,
+                DotomataArt.frameCount(sp, "attack"))
             assertEquals("$sp hit", 2, DotomataArt.frameCount(sp, "hit"))
             assertEquals("$sp down", 1, DotomataArt.frameCount(sp, "down"))
         }
-        assertEquals(0, DotomataArt.frameCount("イヌ", "idle"))
+        assertEquals(0, DotomataArt.frameCount("ドラゴン", "idle"))
     }
 
     @Test
-    fun palettesWithinCapAndRowsRectangular() {
-        for (sp in pilot) {
+    fun palettesWithinCapAndFramesRectangular() {
+        for (sp in roster) {
             val spr = DotomataArt.SPRITES.getValue(sp)
             assertTrue("$sp palette ${spr.colors.size} > 16",
                 spr.colors.size <= 16)
             for ((motion, frames) in spr.motions) {
                 assertTrue("$sp/$motion has no frames", frames.isNotEmpty())
-                for (rows in frames) {
+                for (frame in frames) {
+                    val rows = DotomataArt.decodeFrame(frame)
                     assertEquals("$sp/$motion rows", 64, rows.size)
-                    for (row in rows) assertEquals(64, row.length)
+                    for (row in rows) {
+                        assertEquals("$sp/$motion row length",
+                            64, row.length)
+                        assertTrue("$sp/$motion bad char",
+                            row.all { it == '.' || it in '0'..'9' ||
+                                it in 'a'..'f' })
+                    }
                 }
             }
         }
     }
 
     @Test
+    fun pixelsMatchManualDecode() {
+        // The render path (pixels) must agree with an independent
+        // decode of the stored RLE data for every species' idle 0.
+        for (sp in roster) {
+            val spr = DotomataArt.SPRITES.getValue(sp)
+            val rows = DotomataArt.decodeFrame(
+                spr.motions.getValue("idle")[0])
+            val manual = IntArray(64 * 64)
+            for (y in 0 until 64) for (x in 0 until 64) {
+                val ch = rows[y][x]
+                if (ch != '.') manual[y * 64 + x] =
+                    spr.colors[Character.digit(ch, 16)]
+            }
+            assertTrue("$sp pixels != manual decode",
+                manual.contentEquals(DotomataArt.pixels(sp, "idle", 0)))
+        }
+    }
+
+    @Test
     fun everyFrameHasVisiblePixels() {
-        for (sp in pilot) for (motion in motions) {
+        for (sp in roster) for (motion in motions) {
             val n = DotomataArt.frameCount(sp, motion)
             for (f in 0 until n) {
                 val px = DotomataArt.pixels(sp, motion, f)
@@ -71,7 +108,7 @@ class DotomataArtTest {
 
     @Test
     fun idleActuallyAnimates() {
-        for (sp in pilot) {
+        for (sp in roster) {
             val first = DotomataArt.pixels(sp, "idle", 0)
             val moved = (1 until DotomataArt.frameCount(sp, "idle"))
                 .any { !first.contentEquals(
@@ -86,7 +123,9 @@ class DotomataArtTest {
 
     @Test
     fun renderPathUsesDotomataAndMirrors() {
-        for (sp in pilot) {
+        val sample = listOf("スライム", "ネコ", "トラ", "イヌ",
+            "つるぎ", "まほうのホウキ", "ゴーレムキング", "深淵の王")
+        for (sp in sample) {
             val m = monster(sp)
             val left = HandArt.renderDir(m, SpriteDir.LEFT)
             val right = HandArt.renderDir(m, SpriteDir.RIGHT)
@@ -107,9 +146,15 @@ class DotomataArtTest {
             val f1 = HandArt.renderDotomataFrame(m, SpriteDir.DOWN, 1)
             assertTrue(f1 != null)
             assertNotEquals(f0.pixels().toList(), f1!!.pixels().toList())
+            // Motion-aware entry: the attack motion resolves too.
+            val atk = HandArt.renderDotomataFrame(
+                m, SpriteDir.DOWN, 3, "attack")
+            assertTrue(atk != null)
+            assertTrue(atk!!.pixels().contentEquals(
+                DotomataArt.pixels(sp, "attack", 3)))
         }
-        // Non-pilot species have no dotomata frames.
+        // Unknown species have no dotomata frames.
         assertTrue(HandArt.renderDotomataFrame(
-            monster("イヌ"), SpriteDir.DOWN, 0) == null)
+            monster("ドラゴン"), SpriteDir.DOWN, 0) == null)
     }
 }
