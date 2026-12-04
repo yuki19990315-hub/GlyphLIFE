@@ -117,15 +117,107 @@ fun DungeonScreen(
             transition = null
         }
     }
+    // The naming dialog is shared: it opens from the dungeon
+    // bag and from the town storage panel alike.
+    var namingOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         if (state.dungeonRun.active) {
-            DungeonField(state, store, revision) { handleState(it) }
+            DungeonField(state, store, revision,
+                { handleState(it) }, onNameStone = { namingOpen = true })
         } else {
             TownHome(state, store, revision,
-                { handleState(it) }, onNavigate)
+                { handleState(it) }, onNavigate,
+                onNameStone = { namingOpen = true })
         }
         transition?.let { (pattern, _) ->
             TransitionOverlay(pattern, progress.value)
+        }
+        if (namingOpen) {
+            NamingDialog(state,
+                onState = { handleState(it) },
+                onClose = { namingOpen = false })
+        }
+    }
+}
+
+/**
+ * Names a nameless magic stone. Generation is deterministic, so
+ * the spell is previewed live as the player types; confirming
+ * stores exactly the previewed spell.
+ */
+@Composable
+private fun NamingDialog(
+    state: QuestState, onState: (QuestState) -> Unit,
+    onClose: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    val spell = remember(text) { NamingMagic.generate(text) }
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000))
+        .padding(14.dp)) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DotText("NAME", dot = 2.6.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("無銘の魔石", color = DText,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(4.dp))
+            RedRule()
+            Spacer(Modifier.height(8.dp))
+            Text("魔石に名前をつけると、その名前から魔法が生まれる。" +
+                "同じ名前はいつも同じ魔法になる。",
+                color = DText,
+                style = MaterialTheme.typography.bodyMedium)
+            Text("カタカナのキーワードが効く: 属性（ファイア/アイス/" +
+                "サンダー/ダーク…）、形（ボール/ランス/ワイド/レイン/" +
+                "ノヴァ）、効果（フリーズ/ポイズン/ヒール/ドレイン/" +
+                "メガ/ギガ）。他の文字でも必ず何かの魔法になる。",
+                color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(24) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("名前（24文字まで）") })
+            Spacer(Modifier.height(10.dp))
+            if (text.isNotBlank()) {
+                Text("生まれる魔法: " + NamingMagic.describe(spell),
+                    color = Color(0xFFFFC107),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("属性 " + spell.element + " / " +
+                    NamingMagic.formLabel(spell.form) +
+                    " / 射程・範囲 " + spell.range +
+                    " / 辞書v" + spell.dictVersion,
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row {
+                Button(
+                    onClick = {
+                        onState(DungeonRules.nameStone(state, text))
+                        onClose()
+                    },
+                    enabled = text.isNotBlank(),
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DRed,
+                        contentColor = Color.White)) {
+                    Text("この名前で命名する")
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = onClose,
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF262626),
+                        contentColor = Color.White)) {
+                    Text("やめる")
+                }
+            }
         }
     }
 }
@@ -182,7 +274,8 @@ private fun RedRule() {
 private fun TownHome(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
     onState: (QuestState) -> Unit,
-    onNavigate: (QuestTab) -> Unit = {}
+    onNavigate: (QuestTab) -> Unit = {},
+    onNameStone: () -> Unit = {}
 ) {
     var panel by remember { mutableStateOf(TownPanel.NONE) }
     Column(
@@ -349,7 +442,8 @@ private fun TownHome(
                     "敵は弱らせると捕獲できて、編成すると能力が効きます。",
                 color = DMuted, style = MaterialTheme.typography.bodySmall)
             TownPanel.PARTY -> PartyPanel(state, store, revision, onState)
-            TownPanel.STORAGE -> StoragePanel(state, onState)
+            TownPanel.STORAGE -> StoragePanel(state, onState,
+                onNameStone)
             TownPanel.ITEM_SHOP -> ItemShopPanel(state, onState)
             TownPanel.WEAPON_SHOP -> WeaponShopPanel(state, onState)
             TownPanel.DEX -> DexPanel(state, store, revision)
@@ -581,7 +675,10 @@ private fun HowToPanel() {
             "レア個体: 2%で色違いが出現。能力1.2倍、倒すとお金3倍、仲間になる確率も3倍。図鑑に★がつく",
             "特技は編成画面で切り替えられる。属性ごとに2つのスキルから選べる（リーダーも仲間も）",
             "行商人: たまにフロアに現れる。金の輪が目印、重なると店より割高（1.5倍）で1つだけ買える",
-            "迷子: 「？」のモンスターに重なると救出。お礼がもらえ、たまにそのまま仲間になる"
+            "迷子: 「？」のモンスターに重なると救出。お礼がもらえ、たまにそのまま仲間になる",
+            "命名魔法: レアアイテム「無銘の魔石」に名前をつけると、その名前から魔法が決定的に生まれる（同じ名前＝同じ魔法）。バッグで「使う」と命名、命名後は「使う」で発動して消費される",
+            "命名のコツ: カタカナのキーワードが効く。ファイア/アイス/リーフ/サンダー/シャイン/ダーク=属性、ボール/ランス/ワイド/レイン/ノヴァ=届き方、フリーズ=眠り、ポイズン=毒の床、ヒール=回復（光に寄る）、ドレイン=吸収、メガ/ギガ=威力アップ。キーワードが無くても残りの文字から必ず何かの魔法になる",
+            "無銘の魔石はフロアにまれに落ちていて、アイテム屋や行商人からもたまに買える（500G〜）"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -700,7 +797,10 @@ private fun PartyPanel(
 }
 
 @Composable
-private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
+private fun StoragePanel(
+    state: QuestState, onState: (QuestState) -> Unit,
+    onNameStone: () -> Unit = {}
+) {
     Column {
         PanelHeader("02", "あずかりボックス")
         Row(Modifier.fillMaxWidth()) {
@@ -709,15 +809,18 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
                     DungeonRules.BAG_CAP, dot = 1.8.dp)
                 Spacer(Modifier.height(6.dp))
                 for ((kind, list) in state.bagItems.groupBy { it }) {
+                    val isStone = kind == DungeonRules.STONE_KIND
                     Text(
-                        DungeonRules.itemLabel(kind) + " x" + list.size +
-                            " >>",
+                        DungeonRules.bagLabel(state, kind) +
+                            " x" + list.size +
+                            (if (isStone) "（タップで命名）" else " >>"),
                         color = DText,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.fillMaxWidth()
                             .clickable {
-                                onState(
-                                    DungeonRules.moveToStorage(state, kind))
+                                if (isStone) onNameStone()
+                                else onState(DungeonRules
+                                    .moveToStorage(state, kind))
                             }
                             .padding(vertical = 6.dp))
                 }
@@ -731,7 +834,7 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 for ((kind, list) in state.storageItems.groupBy { it }) {
                     Text(
-                        "<< " + DungeonRules.itemLabel(kind) +
+                        "<< " + DungeonRules.bagLabel(state, kind) +
                             " x" + list.size,
                         color = DText,
                         style = MaterialTheme.typography.bodyMedium,
@@ -745,8 +848,8 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
                     Text("（空）", color = DMuted)
             }
         }
-        Text("タップで移動します。", color = DMuted,
-            style = MaterialTheme.typography.labelSmall)
+        Text("タップで移動します。無銘の魔石はバッグ側でタップすると命名できます。",
+            color = DMuted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -754,8 +857,14 @@ private fun StoragePanel(state: QuestState, onState: (QuestState) -> Unit) {
 private fun ItemShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
     Column {
         PanelHeader("03", "アイテム屋")
+        // The nameless stone is an occasional arrival: whether
+        // it is stocked shifts with the player's progress.
+        val stoneStocked = (state.maxDepth + state.dexOwned.size +
+            state.finalBossKills) % 3 == 0
         for (kind in listOf("APPLE", "POTION", "WARP", "POWER", "TORCH") +
-            DungeonRules.ORB_KINDS) {
+            DungeonRules.ORB_KINDS +
+            (if (stoneStocked) listOf(DungeonRules.STONE_KIND)
+            else emptyList())) {
             val price = DungeonRules.itemPrice(kind)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 5.dp),
@@ -779,7 +888,8 @@ private fun ItemShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
             Box(Modifier.fillMaxWidth().height(1.dp)
                 .background(Color(0xFF1E1E1E)))
         }
-        Text("買ったものはバッグに入ります。",
+        Text("買ったものはバッグに入ります。" +
+            "無銘の魔石（500G）はたまに入荷します。",
             color = DMuted, style = MaterialTheme.typography.labelSmall)
     }
 }
@@ -820,7 +930,8 @@ private fun WeaponShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
 @Composable
 private fun DungeonField(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
-    onState: (QuestState) -> Unit
+    onState: (QuestState) -> Unit,
+    onNameStone: () -> Unit = {}
 ) {
     val run = state.dungeonRun
     var bagOpen by remember { mutableStateOf(false) }
@@ -945,7 +1056,8 @@ private fun DungeonField(
             fun sy(cy: Int) = (cy - camY) * tilePx
             val itemBitmaps = remember {
                 (DungeonRules.ITEM_KINDS +
-                    DungeonRules.ORB_KINDS).mapNotNull { kind ->
+                    DungeonRules.ORB_KINDS +
+                    DungeonRules.STONE_KIND).mapNotNull { kind ->
                     ItemArt.pixels(kind)?.let { px ->
                         kind to android.graphics.Bitmap.createBitmap(
                             px, 64, 64,
@@ -957,7 +1069,8 @@ private fun DungeonField(
             // Palette-shaded icon variants for dark floors.
             fun shadedItemBitmaps(level: Int) =
                 (DungeonRules.ITEM_KINDS +
-                    DungeonRules.ORB_KINDS).mapNotNull { kind ->
+                    DungeonRules.ORB_KINDS +
+                    DungeonRules.STONE_KIND).mapNotNull { kind ->
                     ItemArt.pixels(kind)?.let { px ->
                         kind to android.graphics.Bitmap.createBitmap(
                             DungeonLight.shadePixels(px, level), 64, 64,
@@ -1304,8 +1417,23 @@ private fun DungeonField(
             if (bagOpen) {
                 BagPanel(state,
                     onUse = { kind ->
-                        onState(DungeonRules.useItem(state, kind))
-                        bagOpen = false
+                        val stoneId = DungeonRules.stoneIdOf(kind)
+                        when {
+                            kind == DungeonRules.STONE_KIND -> {
+                                bagOpen = false
+                                onNameStone()
+                            }
+                            stoneId != null -> {
+                                onState(DungeonRules
+                                    .castNamedStone(state, stoneId))
+                                bagOpen = false
+                            }
+                            else -> {
+                                onState(DungeonRules
+                                    .useItem(state, kind))
+                                bagOpen = false
+                            }
+                        }
                     },
                     onGiveUp = {
                         onState(DungeonRules.giveUp(state)); bagOpen = false
@@ -1396,7 +1524,8 @@ private fun BagPanel(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(DungeonRules.itemLabel(kind) + " x" + list.size,
+                    Text(DungeonRules.bagLabel(state, kind) +
+                        " x" + list.size,
                         color = DText, modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
                     Button(onClick = { onUse(kind) },
@@ -1428,7 +1557,8 @@ private fun BagPanel(
             }
             Spacer(Modifier.height(6.dp))
             Text("リンゴ：HP+25 / 回復薬：HP+50 / " +
-                "ちからのタネ：冒険中 攻撃+3 / 帰還のオーブ：街へ戻る",
+                "ちからのタネ：冒険中 攻撃+3 / 帰還のオーブ：街へ戻る / " +
+                "無銘の魔石：「使う」で命名 / 命名済み魔石：「使う」で魔法発動（消費）",
                 color = DMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
