@@ -35,7 +35,13 @@ fun MonsterStaticSprite(
     /** Palette shade step for dark floors (0 = full bright). */
     shadeLevel: Int = 0,
     /** Cycle the idle motion (Dotomonga-method species only). */
-    animated: Boolean = false
+    animated: Boolean = false,
+    /** One-shot combat motion ("attack" / "hit" / "down") that
+     *  overrides the idle loop while it plays; [motionFrame] is
+     *  the frame index within that motion. Ignored for species
+     *  without dotomata art (falls back to the idle view). */
+    motion: String? = null,
+    motionFrame: Int = 0
 ) {
     // Idle-motion frame clock for dotomata species; stays at 0 for
     // everything else, so static usages are unaffected.
@@ -50,7 +56,7 @@ fun MonsterStaticSprite(
         }
     }
     val sprite = remember(monster, store, revision, direction,
-        shadeLevel, frameIdx) {
+        shadeLevel, frameIdx, motion, motionFrame) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
         // Species with authored art use their own directional views:
         // the generic DirectionalSprite morph shifts face details
@@ -60,11 +66,20 @@ fun MonsterStaticSprite(
             dev.glyphlife.monsterquest.pixel.HandArt.has(monster.species))
             dev.glyphlife.monsterquest.pixel.HandArt
                 .renderDir(monster, direction) else null
+        // A one-shot combat motion wins over the idle loop while
+        // it plays; it applies to any species with dotomata art,
+        // even when the sprite itself is drawn statically.
+        val motionFrameSprite = if (motion != null)
+            dev.glyphlife.monsterquest.pixel.HandArt
+                .renderDotomataFrame(monster, direction,
+                    motionFrame, motion)
+            else null
         // Dotomonga-method species: the (possibly animated) idle
         // frame replaces the static directional view.
-        val dotFrame = if (monster.designSeed == "forge-v1")
-            dev.glyphlife.monsterquest.pixel.HandArt
-                .renderDotomataFrame(monster, direction, frameIdx)
+        val dotFrame = motionFrameSprite ?:
+            if (monster.designSeed == "forge-v1")
+                dev.glyphlife.monsterquest.pixel.HandArt
+                    .renderDotomataFrame(monster, direction, frameIdx)
             else null
         val directed = dotFrame ?: handDir
             ?: dev.glyphlife.monsterquest.pixel.DirectionalSprite

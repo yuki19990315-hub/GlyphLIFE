@@ -54,6 +54,18 @@ data class FloorEvent(
  *  ParticleFx sprite key. */
 data class FxEvent(val kind: String, val x: Int, val y: Int)
 
+/** A one-shot combat-motion trigger for the UI, produced while
+ *  a turn resolves. Mirrors the [FxEvent] mailbox: the UI drains
+ *  the list by identity each time it changes, and the model
+ *  clears it at the start of the next player action. [motion] is
+ *  a DotomataArt motion key ("attack" / "hit" / "down") and
+ *  (x, y) is the actor's tile; [species] names the actor so the
+ *  UI can draw its motion frame even after the actor left the
+ *  field (a fallen follower is removed from the party at once).
+ *  Motion playback is purely visual — it never delays a turn. */
+data class MotionEvent(val motion: String, val x: Int, val y: Int,
+    val species: String = "")
+
 data class DungeonRun(
     val active: Boolean = false,
     /** Exploration area: "cave", "forest", "ocean" or "volcano". */
@@ -83,6 +95,8 @@ data class DungeonRun(
     val event: FloorEvent? = null,
     /** One-shot effect triggers from the latest action. */
     val fx: List<FxEvent> = emptyList(),
+    /** One-shot combat-motion triggers from the latest action. */
+    val motions: List<MotionEvent> = emptyList(),
     val message: String = "",
     val log: List<String> = emptyList()
 )
@@ -106,13 +120,20 @@ object DungeonRules {
     const val FX_SUPERNOVA = "SUPERNOVA"
     const val FX_TORCH = "TORCH"
 
-    /** Empties the one-shot effect mailbox; called at the start
-     *  of every turn-advancing player action so each batch of
-     *  triggers is delivered to the UI exactly once. */
+    // One-shot combat motions (DotomataArt motion keys).
+    const val MOTION_ATTACK = "attack"
+    const val MOTION_HIT = "hit"
+    const val MOTION_DOWN = "down"
+
+    /** Empties the one-shot effect and motion mailboxes; called
+     *  at the start of every turn-advancing player action so each
+     *  batch of triggers is delivered to the UI exactly once. */
     private fun drainFx(state: QuestState): QuestState =
-        if (state.dungeonRun.fx.isEmpty()) state
+        if (state.dungeonRun.fx.isEmpty() &&
+            state.dungeonRun.motions.isEmpty()) state
         else state.copy(dungeonRun =
-            state.dungeonRun.copy(fx = emptyList()))
+            state.dungeonRun.copy(fx = emptyList(),
+                motions = emptyList()))
 
     /** Particle trigger for a rolled signature skill: status
      *  skills play over the defender at (tx, ty); drain skills
@@ -129,6 +150,26 @@ object DungeonRules {
             else -> return run
         }
         return run.copy(fx = run.fx + ev)
+    }
+
+    /** Motion triggers for one damage application: the attacker
+     *  lunges ([attacker] is the attacker's tile, null for area
+     *  or standing damage, which has no lunging actor), the
+     *  defender flinches, and a lethal hit plays the defender's
+     *  down pose. Purely visual — no numbers change here. */
+    private fun hitMotions(run: DungeonRun,
+        attacker: Pair<Int, Int>?, attackerSpecies: String,
+        tx: Int, ty: Int, species: String,
+        lethal: Boolean): DungeonRun {
+        var out = run
+        if (attacker != null) out = out.copy(motions = out.motions +
+            MotionEvent(MOTION_ATTACK, attacker.first,
+                attacker.second, attackerSpecies))
+        out = out.copy(motions = out.motions +
+            MotionEvent(MOTION_HIT, tx, ty, species))
+        if (lethal) out = out.copy(motions = out.motions +
+            MotionEvent(MOTION_DOWN, tx, ty, species))
+        return out
     }
 
     const val MAX_HP = 100
@@ -1064,6 +1105,9 @@ object DungeonRules {
                 hit.dmg + effNote(el, target.foe.element) +
                 skillNote(hit.skill))
             r = skillFx(r, hit, target.x, target.y, run.px, run.py)
+            r = hitMotions(r, run.px to run.py,
+                state.companion.name, target.x, target.y,
+                target.foe.species, hp <= 0)
             next = next.copy(dungeonRun = r)
             if (hp <= 0) {
                 next = killReward(next, r, target, rng)
@@ -1104,6 +1148,8 @@ object DungeonRules {
             val hp = (e.hp - dmg).coerceAtLeast(0)
             run = run.copy(enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp) else it })
+            run = hitMotions(run, null, "", e.x, e.y,
+                e.foe.species, hp <= 0)
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 next = killReward(next, run, e, rng)
@@ -1120,11 +1166,15 @@ object DungeonRules {
                 run.copy(followers = run.followers.map {
                     if (it === f) it.copy(hp = hp) else it })
             }
+            run = hitMotions(run, null, "", f.x, f.y,
+                f.monster.species, hp <= 0)
             next = next.copy(dungeonRun = run)
         }
         if (cheb(run.px, run.py, cx, cy) <= radius) {
             val hp = (run.hp - dmg).coerceAtLeast(0)
             run = run.copy(hp = hp)
+            run = hitMotions(run, null, "", run.px, run.py,
+                state.companion.name, hp <= 0)
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 return next.copy(dungeonRun = say(
@@ -1151,6 +1201,8 @@ object DungeonRules {
                 enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp,
                     sleep = maxOf(it.sleep, 1)) else it })
+            run = hitMotions(run, null, "", e.x, e.y,
+                e.foe.species, hp <= 0)
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 next = killReward(next, run, e, rng)
@@ -1170,6 +1222,8 @@ object DungeonRules {
                 run.copy(followers = run.followers.map {
                     if (it === f) it.copy(hp = hp) else it })
             }
+            run = hitMotions(run, null, "", f.x, f.y,
+                f.monster.species, hp <= 0)
             next = next.copy(dungeonRun = run)
         }
         if (cheb(run.px, run.py, cx, cy) <= 2 &&
@@ -1177,6 +1231,8 @@ object DungeonRules {
             val hp = (run.hp - 15).coerceAtLeast(0)
             run = run.copy(hp = hp, fx = run.fx +
                 FxEvent(FX_LIGHTNING, run.px, run.py))
+            run = hitMotions(run, null, "", run.px, run.py,
+                state.companion.name, hp <= 0)
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 return next.copy(dungeonRun = say(
@@ -1317,6 +1373,8 @@ object DungeonRules {
                     FxEvent(tickKind, e.x, e.y))
             run = run.copy(enemies = run.enemies.map {
                 if (it === e) it.copy(hp = hp) else it })
+            run = hitMotions(run, null, "", e.x, e.y,
+                e.foe.species, hp <= 0)
             next = next.copy(dungeonRun = run)
             if (hp <= 0) {
                 next = killReward(next, run, e, rng)
@@ -1360,6 +1418,8 @@ object DungeonRules {
                 run.copy(followers = run.followers.map {
                     if (it === f) it.copy(hp = hp) else it })
             }
+            run = hitMotions(run, null, "", f.x, f.y,
+                f.monster.species, hp <= 0)
             next = next.copy(dungeonRun = run)
         }
         val pf = fieldAt(run.px, run.py)
@@ -1389,6 +1449,8 @@ object DungeonRules {
                         FxEvent(tickKind, run.px, run.py))
                 run = say(run.copy(hp = hp),
                     fieldName(pf.kind) + " のダメージ！ HP-" + dmg)
+                run = hitMotions(run, null, "", run.px, run.py,
+                    state.companion.name, hp <= 0)
                 next = next.copy(dungeonRun = run)
                 if (hp <= 0) {
                     return next.copy(dungeonRun = say(
@@ -1606,6 +1668,9 @@ object DungeonRules {
                 if (hit.layField != null)
                     run = addField(run, hit.layField, foe.x, foe.y)
                 run = skillFx(run, hit, foe.x, foe.y, f.x, f.y)
+                run = hitMotions(run, f.x to f.y,
+                    f.monster.species, foe.x, foe.y,
+                    foe.foe.species, hp <= 0)
                 next = next.copy(dungeonRun = run)
                 if (hp <= 0) {
                     next = killReward(next, run, foe, rng)
@@ -1674,6 +1739,9 @@ object DungeonRules {
                         skillNote(hit.skill))
                     run = skillFx(run, hit, run.px, run.py,
                         e.x, e.y)
+                    run = hitMotions(run, e.x to e.y,
+                        e.foe.species, run.px, run.py,
+                        state.companion.name, hp <= 0)
                     moved += if (hit.drain > 0) e.copy(hp =
                         (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
                         else e
@@ -1702,6 +1770,9 @@ object DungeonRules {
                             skillNote(hit.skill))
                     }
                     run = skillFx(run, hit, f.x, f.y, e.x, e.y)
+                    run = hitMotions(run, e.x to e.y,
+                        e.foe.species, f.x, f.y,
+                        f.monster.species, hp <= 0)
                     moved += if (hit.drain > 0) e.copy(hp =
                         (e.hp + hit.drain).coerceAtMost(e.foe.maxHp))
                         else e
@@ -1725,8 +1796,12 @@ object DungeonRules {
                         e.foe.element, defEl, rng, canStatus = false,
                         if (e.foe.maxHp > 0)
                             e.hp.toDouble() / e.foe.maxHp else 1.0)
+                    val defSpecies = if (t.idx == -1)
+                        state.companion.name
+                    else run.followers[t.idx].monster.species
+                    var hp = 0
                     if (t.idx == -1) {
-                        val hp = (run.hp - hit.dmg).coerceAtLeast(0)
+                        hp = (run.hp - hit.dmg).coerceAtLeast(0)
                         run = say(run.copy(hp = hp),
                             e.foe.species + " の遠距離攻撃！ HP-" +
                                 hit.dmg + skillNote(hit.skill))
@@ -1740,7 +1815,7 @@ object DungeonRules {
                         }
                     } else {
                         val f = run.followers[t.idx]
-                        val hp = (f.hp - hit.dmg).coerceAtLeast(0)
+                        hp = (f.hp - hit.dmg).coerceAtLeast(0)
                         run = if (hp <= 0) {
                             say(run.copy(
                                 followers = run.followers - f),
@@ -1759,6 +1834,9 @@ object DungeonRules {
                     }
                     run = skillFx(run, hit, t.x, t.y, e.x, e.y)
                     run = addField(run, orbKind, t.x, t.y)
+                    run = hitMotions(run, e.x to e.y,
+                        e.foe.species, t.x, t.y,
+                        defSpecies, hp <= 0)
                     continue
                 }
             }
@@ -1832,6 +1910,9 @@ object DungeonRules {
             run = addField(run, hit.layField, target.x, target.y)
         run = skillFx(run, hit, target.x, target.y,
             runIn.px, runIn.py)
+        run = hitMotions(run, runIn.px to runIn.py,
+            state.companion.name, target.x, target.y,
+            target.foe.species, hp <= 0)
         run = if (hp <= 0) run
             else say(run, target.foe.species + " に " + hit.dmg +
                 " ダメージ" +
@@ -2103,6 +2184,9 @@ object DungeonRules {
                 },
                 hp = (r.hp + hit.drain).coerceAtMost(MAX_HP))
             r = skillFx(r, hit, target.x, target.y, run.px, run.py)
+            r = hitMotions(r, run.px to run.py,
+                state.companion.name, target.x, target.y,
+                target.foe.species, hp <= 0)
             next = next.copy(dungeonRun = r)
             if (hp <= 0) {
                 next = killReward(next, r, target, rng)
@@ -2207,6 +2291,9 @@ object DungeonRules {
             if (freeze && hp > 0) r = r.copy(fx = r.fx +
                 FxEvent(FX_SLEEPING, cur.x, cur.y))
             r = skillFx(r, hit, cur.x, cur.y, r.px, r.py)
+            r = hitMotions(r, r.px to r.py,
+                state.companion.name, cur.x, cur.y,
+                cur.foe.species, hp <= 0)
             if (hp > 0) r = say(r, cur.foe.species + " に " +
                 hit.dmg + effNote(spell.element, cur.foe.element) +
                 skillNote(hit.skill))
