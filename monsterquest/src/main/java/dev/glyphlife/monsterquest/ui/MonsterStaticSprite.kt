@@ -3,16 +3,22 @@ package dev.glyphlife.monsterquest.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.WildMonster
+import dev.glyphlife.monsterquest.pixel.DotomataArt
 import dev.glyphlife.monsterquest.pixel.GbaMonsterArtStandard
 import dev.glyphlife.monsterquest.pixel.MonsterDesign
 import dev.glyphlife.monsterquest.pixel.PixelAssetPipeline
+import kotlinx.coroutines.delay
 
 /**
  * Low-memory, static 64x64 comparison thumbnail. No animation frames or
@@ -27,9 +33,24 @@ fun MonsterStaticSprite(
     /** Render desaturated (encyclopedia: seen but not yet befriended). */
     gray: Boolean = false,
     /** Palette shade step for dark floors (0 = full bright). */
-    shadeLevel: Int = 0
+    shadeLevel: Int = 0,
+    /** Cycle the idle motion (Dotomonga-method species only). */
+    animated: Boolean = false
 ) {
-    val sprite = remember(monster, store, revision, direction, shadeLevel) {
+    // Idle-motion frame clock for dotomata species; stays at 0 for
+    // everything else, so static usages are unaffected.
+    var frameIdx by remember(monster.species) { mutableStateOf(0) }
+    LaunchedEffect(animated, monster.species) {
+        if (animated) {
+            val n = DotomataArt.frameCount(monster.species, "idle")
+            if (n > 1) while (true) {
+                delay(250)
+                frameIdx = (frameIdx + 1) % n
+            }
+        }
+    }
+    val sprite = remember(monster, store, revision, direction,
+        shadeLevel, frameIdx) {
         val master = store?.spriteFor(monster) ?: MonsterDesign.sprite(monster)
         // Species with authored art use their own directional views:
         // the generic DirectionalSprite morph shifts face details
@@ -39,7 +60,13 @@ fun MonsterStaticSprite(
             dev.glyphlife.monsterquest.pixel.HandArt.has(monster.species))
             dev.glyphlife.monsterquest.pixel.HandArt
                 .renderDir(monster, direction) else null
-        val directed = handDir
+        // Dotomonga-method species: the (possibly animated) idle
+        // frame replaces the static directional view.
+        val dotFrame = if (monster.designSeed == "forge-v1")
+            dev.glyphlife.monsterquest.pixel.HandArt
+                .renderDotomataFrame(monster, direction, frameIdx)
+            else null
+        val directed = dotFrame ?: handDir
             ?: dev.glyphlife.monsterquest.pixel.DirectionalSprite
             .transform(master, direction)
         val fitted = GbaMonsterArtStandard.fitWithMargin(directed,9)
