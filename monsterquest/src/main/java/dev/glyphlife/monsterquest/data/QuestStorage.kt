@@ -48,6 +48,57 @@ class QuestStorage(context: Context) {
                     arr.optString(index).takeIf { RoadGearRules.spec(it)!=null }
                 }.toSet()
             } ?: emptySet())+RoadGearRules.starterOwned
+            // Named magic stones: spell records first — the bag
+            // filter below only keeps "STONE_NAMED:<id>" entries
+            // whose record exists, and records not referenced by
+            // the bag or the box are pruned.
+            val namedStonesRaw = obj.optJSONArray("namedStones")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    runCatching {
+                        val o = a.getJSONObject(i)
+                        val id = o.optString("id", "")
+                        val el = o.optString("element", "")
+                        val form = o.optString("form", "")
+                        if (id.isBlank() || el !in NamingMagic.ELEMENTS ||
+                            form !in NamingMagic.FORMS) null
+                        else NamedStone(id, SpellData(
+                            name = o.optString("name", "").take(24),
+                            dictVersion = o.optInt("dict",
+                                NamingMagic.DICT_VERSION)
+                                .coerceIn(1, 99),
+                            element = el, form = form,
+                            effects = o.optJSONArray("effects")
+                                ?.let { e ->
+                                    (0 until e.length())
+                                        .map { e.optString(it) }
+                                        .filter {
+                                            it in NamingMagic.EFFECTS_ALL
+                                        }.toSet()
+                                } ?: emptySet(),
+                            power = o.optInt("power", 1)
+                                .coerceIn(1, 999),
+                            range = o.optInt("range", 1)
+                                .coerceIn(1, 9)))
+                    }.getOrNull()
+                }.distinctBy { it.id }.take(40)
+            } ?: emptyList()
+            val namedIds = namedStonesRaw.map { it.id }.toSet()
+            val bagLoaded = obj.optJSONArray("bagItems")?.let { a ->
+                (0 until a.length()).map { a.optString(it) }
+                    .filter {
+                        DungeonRules.isPersistableItem(it, namedIds)
+                    }.take(40)
+            } ?: listOf("POTION", "POTION")
+            val storageLoaded = obj.optJSONArray("storageItems")?.let { a ->
+                (0 until a.length()).map { a.optString(it) }
+                    .filter {
+                        DungeonRules.isPersistableItem(it, namedIds)
+                    }.take(60)
+            } ?: emptyList()
+            val namedLoaded = namedStonesRaw.filter { ns ->
+                (bagLoaded + storageLoaded).any {
+                    it == DungeonRules.namedKind(ns.id) }
+            }
             QuestState(
                 companion = pet,
                 roadGearOwned = ownedGear,
@@ -111,16 +162,8 @@ class QuestStorage(context: Context) {
                     ?: JourneyState(),
                 summonStones = obj.optInt("summonStones", 0).coerceIn(0, 999),
                 captureOrbs = obj.optInt("captureOrbs", 3).coerceIn(0, 99),
-                bagItems = obj.optJSONArray("bagItems")?.let { a ->
-                    (0 until a.length()).map { a.optString(it) }
-                        .filter { it in DungeonRules.ITEM_KINDS ||
-                        it in DungeonRules.ORB_KINDS }.take(40)
-                } ?: listOf("POTION", "POTION"),
-                storageItems = obj.optJSONArray("storageItems")?.let { a ->
-                    (0 until a.length()).map { a.optString(it) }
-                        .filter { it in DungeonRules.ITEM_KINDS ||
-                        it in DungeonRules.ORB_KINDS }.take(60)
-                } ?: emptyList(),
+                bagItems = bagLoaded,
+                storageItems = storageLoaded,
                 maxDepth = obj.optInt("maxDepth", 0).coerceIn(0, 999),
                 maxDepthByArea = obj.optJSONObject("maxDepthByArea")
                     ?.let { o ->
@@ -149,6 +192,7 @@ class QuestStorage(context: Context) {
                     (0 until a.length()).map { a.optString(it) }.toSet()
                 } ?: emptySet(),
                 comboCount = obj.optInt("comboCount", 0).coerceIn(0, 999999),
+                namedStones = namedLoaded,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),
@@ -237,6 +281,21 @@ class QuestStorage(context: Context) {
                 s.achievements.sorted().forEach { put(it) }
             })
             .put("comboCount", s.comboCount)
+            .put("namedStones", JSONArray().apply {
+                s.namedStones.take(40).forEach { ns ->
+                    put(JSONObject()
+                        .put("id", ns.id)
+                        .put("name", ns.spell.name)
+                        .put("dict", ns.spell.dictVersion)
+                        .put("element", ns.spell.element)
+                        .put("form", ns.spell.form)
+                        .put("effects", JSONArray().apply {
+                            ns.spell.effects.forEach { put(it) }
+                        })
+                        .put("power", ns.spell.power)
+                        .put("range", ns.spell.range))
+                }
+            })
             .put("dexOwned", JSONArray().apply {
                 s.dexOwned.sorted().forEach { put(it) }
             })

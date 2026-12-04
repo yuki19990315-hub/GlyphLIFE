@@ -170,12 +170,51 @@ object DungeonRules {
 
     /** Item kinds the wandering merchant can stock (shop items,
      *  orbs and the torch). */
-    val MERCHANT_POOL: List<String> = ITEM_KINDS.toList() + ORB_KINDS
+    val MERCHANT_POOL: List<String> = ITEM_KINDS.toList() +
+        ORB_KINDS + STONE_KIND
 
     fun orbElement(kind: String): String? = when (kind) {
         "ORB_FIRE" -> "火"; "ORB_WATER" -> "水"; "ORB_GRASS" -> "草"
         "ORB_THUNDER" -> "雷"; "ORB_LIGHT" -> "光"; "ORB_DARK" -> "闇"
         else -> null
+    }
+
+    // ------------------------------------------------ naming magic
+
+    /** The nameless magic stone: name it to fix its spell. */
+    const val STONE_KIND = "STONE"
+
+    /** Bag kind prefix for a named stone; the full kind is
+     *  "STONE_NAMED:<id>" and the spell data lives in
+     *  QuestState.namedStones under the same id. */
+    const val NAMED_PREFIX = "STONE_NAMED:"
+
+    fun namedKind(id: String): String = NAMED_PREFIX + id
+
+    fun stoneIdOf(kind: String): String? =
+        if (kind.startsWith(NAMED_PREFIX))
+            kind.removePrefix(NAMED_PREFIX) else null
+
+    /**
+     * Save/load acceptance for bag and storage entries — the
+     * filter that once silently wiped orb items. Named stones
+     * survive only while their spell record exists in
+     * [namedIds]. Exposed for tests.
+     */
+    fun isPersistableItem(kind: String, namedIds: Set<String>): Boolean =
+        kind in ITEM_KINDS || kind in ORB_KINDS ||
+            kind == STONE_KIND ||
+            (stoneIdOf(kind)?.let { it in namedIds } == true)
+
+    /** Bag/storage row label; named stones show their spell. */
+    fun bagLabel(state: QuestState, kind: String): String {
+        val id = stoneIdOf(kind)
+        if (id != null) {
+            val stone = state.namedStones.firstOrNull { it.id == id }
+            if (stone != null) return "魔石「" + stone.spell.name +
+                "」" + NamingMagic.describe(stone.spell)
+        }
+        return itemLabel(kind)
     }
 
     fun itemLabel(kind: String): String = when (kind) {
@@ -190,7 +229,9 @@ object DungeonRules {
         "ORB_THUNDER" -> "かみなりの玉"
         "ORB_LIGHT" -> "ひかりの玉"
         "ORB_DARK" -> "やみの玉"
-        else -> kind
+        "STONE" -> "無銘の魔石"
+        else -> if (kind.startsWith(NAMED_PREFIX)) "命名済み魔石"
+            else kind
     }
 
     fun itemPrice(kind: String): Int = when (kind) {
@@ -200,6 +241,7 @@ object DungeonRules {
         "WARP" -> 50
         "APPLE" -> 20
         "TORCH" -> 80
+        "STONE" -> 500
         else -> 0
     }
 
@@ -443,6 +485,15 @@ object DungeonRules {
                 val c = freeCell(false, avoid) ?: return@repeat
                 taken += c
                 fields += FieldTile("FIRE", c.first, c.second, 999)
+            }
+        }
+        // A nameless magic stone is a rare find (~5% of floors).
+        // Rolled last so the streams above stay untouched.
+        if (rng.nextInt(100) < 5) {
+            val c = freeCell(false, taken)
+            if (c != null) {
+                taken += c
+                items += FloorItem(STONE_KIND, c.first, c.second)
             }
         }
         var entry = "B" + depth + "F に降りた" +
@@ -1864,6 +1915,10 @@ object DungeonRules {
         val state = drainFx(stateIn)
         val run = state.dungeonRun
         if (!run.active || kind !in state.bagItems) return state
+        // Magic stones are not plain items: the UI routes the
+        // nameless stone to the naming dialog and named stones
+        // to castNamedStone. Never consume one here.
+        if (kind == STONE_KIND || stoneIdOf(kind) != null) return state
         val bag = state.bagItems.toMutableList().apply { remove(kind) }
         val base = state.copy(bagItems = bag)
         return when (kind) {
@@ -1972,6 +2027,212 @@ object DungeonRules {
         next = resolveReactions(next, rng)
         if (!next.dungeonRun.active) return next
         return endTurn(next, rng, run.px to run.py)
+    }
+
+    /**
+     * Names one nameless stone in the bag: the spell is
+     * generated deterministically from [givenName] (see
+     * NamingMagic) and stored as a NamedStone record; the bag
+     * entry becomes "STONE_NAMED:<id>". A free action — it works
+     * in town and in the dungeon and passes no turn.
+     */
+    fun nameStone(state: QuestState, givenName: String): QuestState {
+        if (givenName.isBlank() || STONE_KIND !in state.bagItems)
+            return state
+        val spell = NamingMagic.generate(givenName)
+        val id = UUID.randomUUID().toString()
+        val bag = state.bagItems.toMutableList()
+        bag[bag.indexOf(STONE_KIND)] = namedKind(id)
+        return state.copy(
+            bagItems = bag,
+            namedStones = state.namedStones + NamedStone(id, spell)
+        )
+    }
+
+    /**
+     * Casts the named stone [stoneId]: the stone is consumed and
+     * its stored spell goes off (one turn). The spell parameters
+     * come from the stored record — never regenerated — so a
+     * dictionary change cannot rewrite an existing stone.
+     */
+    fun castNamedStone(stateIn: QuestState, stoneId: String,
+        rng: Random = Random.Default): QuestState {
+        val state = drainFx(stateIn)
+        val run = state.dungeonRun
+        val kind = namedKind(stoneId)
+        if (!run.active || kind !in state.bagItems) return state
+        val stone = state.namedStones.firstOrNull { it.id == stoneId }
+            ?: return state
+        val consumed = state.copy(
+            bagItems = state.bagItems.toMutableList()
+                .apply { remove(kind) },
+            namedStones = state.namedStones - stone
+        )
+        return castSpell(consumed, stone.spell, rng)
+    }
+
+    /**
+     * Resolves one stored spell against the current floor.
+     * Damage flows through [rollHit] (element effectiveness and
+     * signature-skill rolls included); the ORB form reuses the
+     * field machinery ([layField], thunder-on-water shock and
+     * [resolveReactions]) so combos chain exactly like thrown
+     * orbs. POISON lays poison fields on the tiles it hit,
+     * FREEZE puts survivors to sleep, DRAIN returns the damage
+     * dealt as leader HP, HEAL mends the whole party.
+     */
+    private fun castSpell(state: QuestState, spell: SpellData,
+        rng: Random): QuestState {
+        val run0 = state.dungeonRun
+        var next = state.copy(dungeonRun = say(run0,
+            "魔法「" + spell.name + "」！" +
+                NamingMagic.describe(spell)))
+        var totalDamage = 0
+        val poisonTiles = mutableListOf<Pair<Int, Int>>()
+
+        fun hit(foe: DungeonEnemy) {
+            val cur = next.dungeonRun.enemies.firstOrNull {
+                it.foe.id == foe.foe.id && it.hp > 0 } ?: return
+            val hit = rollHit(spell.power, spell.element,
+                cur.foe.element, rng, canStatus = true)
+            val hp = (cur.hp - hit.dmg).coerceAtLeast(0)
+            val freeze = NamingMagic.EFFECT_FREEZE in spell.effects
+            var r = next.dungeonRun.copy(
+                enemies = next.dungeonRun.enemies.map {
+                    if (it.foe.id == cur.foe.id) it.copy(
+                        hp = hp,
+                        sleep = maxOf(it.sleep, hit.sleep,
+                            if (freeze) 2 else 0))
+                    else it
+                },
+                hp = (next.dungeonRun.hp + hit.drain)
+                    .coerceAtMost(MAX_HP))
+            if (freeze && hp > 0) r = r.copy(fx = r.fx +
+                FxEvent(FX_SLEEPING, cur.x, cur.y))
+            r = skillFx(r, hit, cur.x, cur.y, r.px, r.py)
+            if (hp > 0) r = say(r, cur.foe.species + " に " +
+                hit.dmg + effNote(spell.element, cur.foe.element) +
+                skillNote(hit.skill))
+            totalDamage += hit.dmg
+            poisonTiles += cur.x to cur.y
+            next = next.copy(dungeonRun = r)
+            if (hp <= 0) next = killReward(next, r, cur, rng)
+        }
+
+        when (spell.form) {
+            NamingMagic.FORM_ORB -> {
+                // Flies like a thrown orb (walls block), hits
+                // the first foe on the line, lays its field.
+                var endX = run0.px; var endY = run0.py
+                var target: DungeonEnemy? = null
+                for (s in 1..spell.range) {
+                    val nx = run0.px + run0.faceX * s
+                    val ny = run0.py + run0.faceY * s
+                    if (!walkable(run0, nx, ny)) break
+                    endX = nx; endY = ny
+                    target = run0.enemies.firstOrNull {
+                        it.hp > 0 && it.x == nx && it.y == ny }
+                    if (target != null) break
+                }
+                if (target != null) {
+                    hit(target)
+                    next = next.copy(dungeonRun = layField(
+                        next.dungeonRun, spell.element,
+                        target.x, target.y))
+                } else if (endX != run0.px || endY != run0.py) {
+                    next = next.copy(dungeonRun = layField(
+                        next.dungeonRun, spell.element, endX, endY))
+                }
+                val rNow = next.dungeonRun
+                if (spell.element == "雷" && rNow.fields.any {
+                    it.kind == "WATER" &&
+                        cheb(it.x, it.y, endX, endY) <= 1
+                }) {
+                    next = next.copy(dungeonRun = say(rNow, "感電！"))
+                    next = applyShock(next, endX, endY, rng)
+                }
+                if (next.dungeonRun.active)
+                    next = resolveReactions(next, rng)
+            }
+            NamingMagic.FORM_LANCE -> {
+                // Pierces: every foe on the facing line, up to
+                // the first wall.
+                val targets = mutableListOf<DungeonEnemy>()
+                for (s in 1..spell.range) {
+                    val nx = run0.px + run0.faceX * s
+                    val ny = run0.py + run0.faceY * s
+                    if (!walkable(run0, nx, ny)) break
+                    targets += run0.enemies.filter {
+                        it.hp > 0 && it.x == nx && it.y == ny }
+                }
+                targets.forEach { hit(it) }
+            }
+            NamingMagic.FORM_WIDE -> {
+                // The 3x3 block centred two tiles ahead.
+                val cx = run0.px + run0.faceX * 2
+                val cy = run0.py + run0.faceY * 2
+                next = next.copy(dungeonRun =
+                    next.dungeonRun.copy(fx = next.dungeonRun.fx +
+                        FxEvent(FX_EXPLOSION, cx, cy)))
+                run0.enemies.filter {
+                    it.hp > 0 && cheb(it.x, it.y, cx, cy) <= 1
+                }.forEach { hit(it) }
+            }
+            NamingMagic.FORM_RAIN -> {
+                // Everything within two tiles of the leader.
+                run0.enemies.filter {
+                    it.hp > 0 &&
+                        cheb(it.x, it.y, run0.px, run0.py) <= 2
+                }.forEach { hit(it) }
+            }
+            else -> { // FORM_NOVA: a big blast two tiles ahead.
+                var cx = run0.px + run0.faceX * 2
+                var cy = run0.py + run0.faceY * 2
+                if (!walkable(run0, cx, cy)) {
+                    cx = run0.px; cy = run0.py
+                }
+                next = next.copy(dungeonRun =
+                    next.dungeonRun.copy(fx = next.dungeonRun.fx +
+                        FxEvent(FX_BIG_EXPLOSION, cx, cy)))
+                run0.enemies.filter {
+                    it.hp > 0 && cheb(it.x, it.y, cx, cy) <= 2
+                }.forEach { hit(it) }
+            }
+        }
+
+        if (next.dungeonRun.active &&
+            NamingMagic.EFFECT_POISON in spell.effects &&
+            poisonTiles.isNotEmpty()) {
+            var r = next.dungeonRun
+            for ((x, y) in poisonTiles) {
+                if (walkable(r, x, y)) r = addField(r, "POISON", x, y)
+            }
+            next = next.copy(dungeonRun = r)
+            // Poison laid on fire (or beside it) can still combo.
+            next = resolveReactions(next, rng)
+        }
+        if (next.dungeonRun.active &&
+            NamingMagic.EFFECT_DRAIN in spell.effects &&
+            totalDamage > 0) {
+            val r = next.dungeonRun
+            next = next.copy(dungeonRun = say(r.copy(
+                hp = (r.hp + totalDamage).coerceAtMost(MAX_HP)),
+                "ドレイン！ HP+" +
+                    minOf(totalDamage, MAX_HP - r.hp)))
+        }
+        if (next.dungeonRun.active &&
+            NamingMagic.EFFECT_HEAL in spell.effects) {
+            val r = next.dungeonRun
+            next = next.copy(dungeonRun = say(r.copy(
+                hp = (r.hp + spell.power).coerceAtMost(MAX_HP),
+                followers = r.followers.map {
+                    it.copy(hp = (it.hp + spell.power)
+                        .coerceAtMost(it.monster.maxHp)) },
+                fx = r.fx + FxEvent(FX_HEAL, r.px, r.py)),
+                "回復の光！ みんな HP+" + spell.power))
+        }
+        if (!next.dungeonRun.active) return next
+        return endTurn(next, rng, run0.px to run0.py)
     }
 
     fun giveUp(state: QuestState): QuestState {

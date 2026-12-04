@@ -139,6 +139,10 @@ data class QuestState(
     val achievements: Set<String> = emptySet(),
     /** Total elemental field combos triggered. */
     val comboCount: Int = 0,
+    /** Named magic stones: the bag holds "STONE_NAMED:<id>"
+     *  kind strings; the generated spells live here, keyed by
+     *  the same id (see NamingMagic). */
+    val namedStones: List<NamedStone> = emptyList(),
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
