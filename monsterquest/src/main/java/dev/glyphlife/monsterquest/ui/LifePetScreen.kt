@@ -10,7 +10,14 @@ import android.hardware.SensorManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,8 +26,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -28,124 +40,363 @@ import dev.glyphlife.monsterquest.data.LifePetStorage
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
 import kotlinx.coroutines.delay
+import java.time.LocalTime
 
-/**
- * Low-pressure, idle monster life preview.
- * Opening the app catches up elapsed time. No fake background process.
- */
+private val SkyInk=Color(0xFF0D1B24)
+private val Panel=Color(0xFF1D3037)
+private val Cream=Color(0xFFF3E5BE)
+private val Mint=Color(0xFFA4D9B7)
+private val Gold=Color(0xFFF4C77C)
+
+@Composable
+private fun LifeMeter(title:String,value:Int,tint:Color,modifier:Modifier=Modifier) {
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            Text(title,color=Cream,fontSize=11.sp)
+            Text("$value",color=tint,fontSize=11.sp,fontWeight=FontWeight.Bold)
+        }
+        LinearProgressIndicator(progress={value.coerceIn(0,100)/100f},
+            modifier=Modifier.fillMaxWidth().height(7.dp),
+            color=tint,trackColor=Color(0xFF344851))
+    }
+}
+
+@Composable
+private fun LifeHabitat(
+    subject:WildMonster,artwork:MonsterArtworkStore,revision:Int,
+    pet:LifePetState,timeHour:Int
+) {
+    val isNight=timeHour<6 || timeHour>=19
+    val evening=timeHour in 16..18
+    val sky=when {
+        isNight->Color(0xFF233453)
+        evening->Color(0xFFB97772)
+        else->Color(0xFF85B5AE)
+    }
+    val transition=rememberInfiniteTransition(label="habitat_life")
+    val wander by transition.animateFloat(initialValue=-1f,targetValue=1f,
+        animationSpec=infiniteRepeatable(tween(6400),RepeatMode.Reverse),label="wander")
+    val floatY by transition.animateFloat(initialValue=-1f,targetValue=1f,
+        animationSpec=infiniteRepeatable(tween(1150),RepeatMode.Reverse),label="breathe")
+    Box(Modifier.fillMaxWidth().height(286.dp)
+        .background(sky,RoundedCornerShape(15.dp))) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w=size.width
+            val h=size.height
+            val horizon=h*0.62f
+            val ground=if(isNight)Color(0xFF23464B) else Color(0xFF477B66)
+            val tree=if(isNight)Color(0xFF2C5452) else Color(0xFF4E8A70)
+            val leaf=if(isNight)Color(0xFF375F5D) else Color(0xFF6E9D77)
+            val cell=w/32f
+            // Discrete blocks rather than gradients to respect the pixel-art world.
+            drawRect(ground,topLeft=Offset(0f,horizon),size=Size(w,h-horizon))
+            for(i in 0..8) {
+                val x=i*w/8f-cell
+                val top=horizon-(2+(i*7%4))*cell
+                drawRect(tree,Offset(x,top),Size(4*cell,horizon-top+cell))
+                drawRect(leaf,Offset(x+cell,top-cell*2),Size(cell*3,cell*3))
+            }
+            for(i in 0..25){
+                val x=(i*47%31)*cell
+                val y=horizon+cell*((i*7)%10)/3f
+                drawRect(if(i%3==0)Color(0xFFB5BD81) else Color(0xFF66936C),
+                    Offset(x,y),Size(cell/2f,cell))
+            }
+            // Home on the left, lake on the right, both static landmarks.
+            drawRect(Color(0xFF765D50),Offset(cell*3,horizon-cell*2),
+                Size(cell*6,cell*4))
+            drawRect(Color(0xFFBB9D6F),Offset(cell*4,horizon-cell*4),
+                Size(cell*4,cell*2))
+            drawRect(Color(0xFFDECB9F),Offset(cell*5,horizon),
+                Size(cell*2,cell*2))
+            drawRect(if(isNight)Color(0xFF466A8C) else Color(0xFF65A5AA),
+                Offset(w-cell*9,horizon+cell*3),Size(cell*7,cell*3))
+            drawRect(if(isNight)Color(0xFFE2E7BF) else Color(0xFFFFE5AB),
+                Offset(w-cell*5,cell*3),Size(cell*2,cell*2))
+            if(isNight) {
+                for(i in 0..9) {
+                    val x=(2+i*13%29)*cell
+                    drawRect(Cream,Offset(x,(1+i*5%10)*cell),
+                        Size(cell/4,cell/4))
+                }
+            }
+        }
+        Column(Modifier.align(Alignment.TopStart).padding(12.dp)) {
+            Text(if(isNight)"星降るすみか" else if(evening)"夕暮れのすみか" else "緑のすみか",
+                color=Color.White,fontWeight=FontWeight.Bold,fontSize=13.sp)
+            Text(pet.mood,color=Color(0xFFF4EBC6),fontSize=11.sp)
+        }
+        if(pet.hasEgg){
+            Column(Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                Text("🥚",fontSize=28.sp)
+                Text("たまご",color=Color.White,fontSize=11.sp)
+            }
+        }
+        val preview=remember(subject,pet.growthStage) {
+            // A LIFE preview of growth; the permanent roster stays intact.
+            subject.copy(stage=maxOf(subject.stage,pet.growthStage).coerceIn(1,3))
+        }
+        Column(Modifier.align(Alignment.BottomCenter)
+            .offset(x=(if(pet.sleeping)0f else wander*27f).dp,
+                y=(if(pet.sleeping)0f else floatY*4f).dp)
+            .padding(bottom=22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            MonsterArtworkView(preview,artwork,revision,Modifier.size(174.dp))
+        }
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp)
+            .background(Color(0xBB0A2429),RoundedCornerShape(12.dp))
+            .padding(horizontal=12.dp,vertical=4.dp)) {
+            Text(subject.species,color=Color.White,fontSize=12.sp)
+        }
+    }
+}
+
 @Composable
 fun LifePetScreen(
-    quest: QuestState,
-    artwork: MonsterArtworkStore,
-    revision: Int,
-    visible: Boolean,
-    onOpenOldGame: () -> Unit
+    quest:QuestState,
+    artwork:MonsterArtworkStore,
+    revision:Int,
+    visible:Boolean,
+    onHatch:(WildMonster)->Boolean,
+    onSendGlyph:(WildMonster)->Unit,
+    onOpenOldGame:()->Unit
 ) {
     val context=LocalContext.current
     val storage=remember {LifePetStorage(context)}
     var pet by remember {mutableStateOf(storage.load(System.currentTimeMillis()))}
-    var selectedId by remember {mutableStateOf<String?>(null)}
-    val available=quest.captures
-    val chosen=available.firstOrNull{it.id==selectedId} ?: available.firstOrNull()
-    val subject=chosen ?: remember(quest.companion) {
-        WildMonster(id=quest.companion.id,species=quest.companion.species,
+    var now by remember {mutableLongStateOf(System.currentTimeMillis())}
+    var parentA by remember {mutableStateOf("")}
+    var parentB by remember {mutableStateOf("")}
+    var showJournal by remember {mutableStateOf(false)}
+    val roster=quest.captures.filterNot {it.isBoss}
+    val selected=roster.firstOrNull{it.id==pet.selectedMonsterId} ?: roster.firstOrNull()
+    val subject=selected ?: remember(quest.companion) {
+        WildMonster(
+            id=quest.companion.id,species=quest.companion.species,
             element=quest.companion.element,maxHp=100,attack=10,
-            level=quest.companion.level,artFamily=quest.companion.gameArtFamily())
+            level=quest.companion.level,artFamily=quest.companion.gameArtFamily()
+        )
     }
-    fun commit(next:LifePetState) {pet=next;storage.save(next)}
+    fun commit(next:LifePetState) {
+        if(next!=pet){storage.save(next);pet=next}
+    }
+
     LaunchedEffect(visible) {
         if(visible) {
-            commit(LifePetRules.advance(pet,System.currentTimeMillis()))
+            val current=System.currentTimeMillis()
+            now=current
+            commit(LifePetRules.advance(pet,current))
             while(true) {
-                delay(30_000)
-                commit(LifePetRules.advance(pet,System.currentTimeMillis()))
+                delay(15_000L)
+                val next=System.currentTimeMillis()
+                now=next
+                commit(LifePetRules.advance(pet,next))
             }
         }
     }
-    val manager=remember {context.getSystemService(Context.SENSOR_SERVICE) as SensorManager}
-    val stepSensor=remember(manager) {manager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)}
+
+    val sensorManager=remember {
+        context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+    val counter=remember(sensorManager) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+    }
     var permission by remember {
         mutableStateOf(Build.VERSION.SDK_INT<29 ||
-            ContextCompat.checkSelfPermission(context,Manifest.permission.ACTIVITY_RECOGNITION)
-                ==PackageManager.PERMISSION_GRANTED)
+            ContextCompat.checkSelfPermission(context,
+                Manifest.permission.ACTIVITY_RECOGNITION)==PackageManager.PERMISSION_GRANTED)
     }
-    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        permission=it
-    }
-    DisposableEffect(visible,permission,stepSensor) {
-        if(!visible || !permission || stepSensor==null) {
-            onDispose {}
-        } else {
+    val request=rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permission=it }
+    DisposableEffect(visible,permission,counter) {
+        if(!visible || !permission || counter==null) onDispose {}
+        else {
             val listener=object:SensorEventListener {
                 override fun onSensorChanged(event:SensorEvent) {
-                    val raw=event.values.firstOrNull()?.toLong() ?: return
-                    if(raw>=0) {
-                        val next=LifePetRules.stepCounter(pet,raw)
-                        if(next!=pet) commit(next)
-                    }
+                    val sample=event.values.firstOrNull()?.toLong() ?: return
+                    commit(LifePetRules.stepCounter(pet,sample))
                 }
                 override fun onAccuracyChanged(sensor:Sensor?,accuracy:Int) {}
             }
-            manager.registerListener(listener,stepSensor,SensorManager.SENSOR_DELAY_NORMAL)
-            onDispose {manager.unregisterListener(listener)}
+            sensorManager.registerListener(listener,counter,SensorManager.SENSOR_DELAY_NORMAL)
+            onDispose {sensorManager.unregisterListener(listener)}
         }
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFF142529))
-        .verticalScroll(rememberScrollState()).padding(14.dp),
-        verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("MONSTER QUEST · LIFE",color=Color(0xFFF0DCA7),
-            style=MaterialTheme.typography.titleLarge)
-        Text("暮らして、育って、たまに冒険する。",color=Color(0xFFCBDBD7))
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            Text("Lv.${pet.level}  /  成長期 ${pet.growthStage}",
-                color=Color.White)
-            Text("素材 ${pet.supplies}",color=Color(0xFFE9C989))
-        }
-        Box(Modifier.fillMaxWidth().height(260.dp)
-            .background(Color(0xFF386452),RoundedCornerShape(15.dp)),
-            contentAlignment=Alignment.Center) {
-            Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                MonsterArtworkView(subject,artwork,revision,Modifier.size(190.dp))
-                Text(subject.species,color=Color.White)
+
+    val eggA=roster.firstOrNull{it.id==pet.eggParentA}
+    val eggB=roster.firstOrNull{it.id==pet.eggParentB}
+    val incubating=LifePetRules.eggProgress(pet,now)
+    Column(Modifier.fillMaxSize().background(SkyInk)
+        .verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+            verticalAlignment=Alignment.CenterVertically) {
+            Column {
+                Text("MONSTER QUEST",color=Gold,fontFamily=FontFamily.Monospace,
+                    fontWeight=FontWeight.Bold,fontSize=15.sp)
+                Text("L I F E  /  モンスターと暮らす",
+                    color=Mint,fontSize=11.sp)
+            }
+            Surface(color=Panel,shape=RoundedCornerShape(12.dp)) {
+                Text("Lv.${pet.level}  進化${pet.growthStage}",
+                    modifier=Modifier.padding(10.dp),color=Cream,fontSize=12.sp)
             }
         }
-        Text(pet.message,color=Color(0xFFFFE4A6),fontSize=13.sp)
-        LinearProgressIndicator(progress={pet.fullness/100f},modifier=Modifier.fillMaxWidth())
-        Text("おなか ${pet.fullness}%　なかよし ${pet.friendship}%　元気 ${pet.energy}%",
-            color=Color.White,fontSize=12.sp)
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Button(onClick={ commit(LifePetRules.feed(pet)) }){Text("ごはん")}
-            Button(onClick={ commit(LifePetRules.pet(pet)) }){Text("なでる")}
+        LifeHabitat(subject,artwork,revision,pet,LocalTime.now().hour)
+        OutlinedButton(onClick={onSendGlyph(subject)},
+            modifier=Modifier.fillMaxWidth()) {
+            Text("このモンスターをGlyphLIFEへ送る",fontSize=12.sp)
         }
-        Text("自動冒険 ${pet.expeditions}回　 歩数 ${pet.steps}歩",
-            color=Color.White)
-        if(stepSensor==null) {
-            Text("この端末では歩数センサーが見つかりません。時間育成は使用可能。",
-                color=Color(0xFFD2D3D3),fontSize=12.sp)
-        } else if(!permission) {
-            OutlinedButton(onClick={launcher.launch(Manifest.permission.ACTIVITY_RECOGNITION)}) {
-                Text("歩数連携を許可する（任意）")
+        Card(colors=CardDefaults.cardColors(containerColor=Panel),
+            shape=RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(pet.message,color=Gold,fontSize=13.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    LifeMeter("おなか",pet.fullness,Gold,Modifier.weight(1f))
+                    LifeMeter("なかよし",pet.friendship,Mint,Modifier.weight(1f))
+                    LifeMeter("元気",pet.energy,Color(0xFF92C8EB),Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Button(onClick={commit(LifePetRules.feed(pet))},
+                        enabled=pet.supplies>0,modifier=Modifier.weight(1f),
+                        contentPadding=PaddingValues(horizontal=2.dp)) {
+                        Text("ごはん",fontSize=12.sp)
+                    }
+                    Button(onClick={commit(LifePetRules.pet(pet,now))},
+                        modifier=Modifier.weight(1f),
+                        contentPadding=PaddingValues(horizontal=2.dp)) {
+                        Text("なでる",fontSize=12.sp)
+                    }
+                    Button(onClick={commit(LifePetRules.play(pet,now))},
+                        enabled=pet.energy>=15 && !pet.sleeping,
+                        modifier=Modifier.weight(1f),
+                        contentPadding=PaddingValues(horizontal=2.dp)) {
+                        Text("あそぶ",fontSize=12.sp)
+                    }
+                }
+                OutlinedButton(onClick={commit(LifePetRules.toggleSleep(pet))},
+                    modifier=Modifier.fillMaxWidth()) {
+                    Text(if(pet.sleeping)"起こす" else "おやすみさせる")
+                }
             }
-        } else {
-            Text("歩数連携中：許可後のセンサー増分を記録。過去の歩数は取得しません。",
-                color=Color(0xFFBED8CC),fontSize=11.sp)
         }
-        if(available.isNotEmpty()){
-            Text("一緒に暮らすモンスターを選ぶ",color=Color.White)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                available.take(3).forEach {m ->
-                    OutlinedButton(onClick={selectedId=m.id}) {
-                        Text(m.species.take(7),fontSize=11.sp)
+        Card(colors=CardDefaults.cardColors(containerColor=Panel),
+            shape=RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                Text("今日の冒険と成長",color=Cream,fontWeight=FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    Text("🐾 ${pet.steps} 歩",color=Mint)
+                    Text("🎒 素材 ${pet.supplies}",color=Gold)
+                    Text("🧭 ${pet.expeditions} 回",color=Cream)
+                }
+                if(counter==null) Text("歩数センサーなし：時間での育成は利用できます",
+                    color=Color.LightGray,fontSize=11.sp)
+                else if(!permission) OutlinedButton(
+                    onClick={request.launch(Manifest.permission.ACTIVITY_RECOGNITION)}) {
+                    Text("歩数連携を許可（任意）")
+                }
+                else Text("歩数連携中：アプリを開いて取得したセンサー増分を計上",
+                    color=Mint,fontSize=11.sp)
+                HorizontalDivider(color=Color(0xFF496067))
+                Text("2時間ごとに自動冒険。寝ている間やアプリを閉じている間も、" +
+                    "次回起動時にまとめて報酬を計算します。",
+                    color=Color(0xFFCEDAD7),fontSize=11.sp)
+                TextButton(onClick={showJournal=!showJournal}) {
+                    Text(if(showJournal)"冒険日記を閉じる" else "冒険日記を見る")
+                }
+                if(showJournal) {
+                    if(pet.journal.isEmpty()) Text("日記はまだありません",color=Cream)
+                    pet.journal.take(8).forEach { entry ->
+                        Text("・$entry",color=Color(0xFFE2E7DD),fontSize=12.sp)
                     }
                 }
             }
         }
-        Text("オフライン経過時間は次回起動時に反映（上限24時間）。歩数の権限は任意。",
-            color=Color(0xFFBEC9C8),fontSize=11.sp)
-        Text("試作：育成・素材はLIFE専用保存。進化・遺伝・Glyph同期は未接続。",
-            color=Color(0xFFBEC9C8),fontSize=11.sp)
-        OutlinedButton(onClick=onOpenOldGame,modifier=Modifier.fillMaxWidth()) {
-            Text("従来のゲーム・モンスター工房を開く")
+        Card(colors=CardDefaults.cardColors(containerColor=Panel),
+            shape=RoundedCornerShape(14.dp)) {
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                Text("たまご・世代をつなぐ",color=Cream,fontWeight=FontWeight.Bold)
+                if(pet.hasEgg) {
+                    Text("🥚 ${eggA?.species ?: "親が見つからない"} × " +
+                        (eggB?.species ?: "親が見つからない"),
+                        color=Gold,fontSize=12.sp)
+                    LinearProgressIndicator(progress={incubating},
+                        modifier=Modifier.fillMaxWidth(),color=Mint)
+                    Text("孵化まで ${(incubating*100).toInt()}%  " +
+                        "（時間と歩数で進行）",color=Cream,fontSize=11.sp)
+                    Button(onClick={
+                        if(eggA!=null && eggB!=null) {
+                            val baby=LifePetRules.hatchling(pet,eggA,eggB)
+                            if(onHatch(baby))commit(LifePetRules.finishHatch(pet,baby))
+                        }
+                    },enabled=incubating>=1f && eggA!=null && eggB!=null,
+                        modifier=Modifier.fillMaxWidth()) {
+                        Text(if(incubating>=1f)"たまごを孵す" else "孵化を見守る")
+                    }
+                    if(eggA==null || eggB==null) {
+                        Text("親のデータがなくなったため孵化できません",
+                            color=Color(0xFFFFC7B7),fontSize=11.sp)
+                        OutlinedButton(onClick={
+                            commit(LifePetRules.cancelMissingParents(pet))
+                        }) { Text("卵を整理して素材を3つ戻す") }
+                    }
+                } else if(roster.size>=2) {
+                    Text("親を2体選ぶ（親のモンスターは失われません）",
+                        color=Color(0xFFCDD9D4),fontSize=11.sp)
+                    Text("親 A",color=Mint,fontSize=11.sp)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        roster.forEach {m ->
+                            FilterChip(selected=parentA==m.id,onClick={parentA=m.id},
+                                label={Text(m.species.take(7),maxLines=1)})
+                        }
+                    }
+                    Text("親 B",color=Mint,fontSize=11.sp)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        roster.forEach {m ->
+                            FilterChip(selected=parentB==m.id,onClick={parentB=m.id},
+                                label={Text(m.species.take(7),maxLines=1)})
+                        }
+                    }
+                    Button(onClick={
+                        val a=roster.firstOrNull{it.id==parentA}
+                        val b=roster.firstOrNull{it.id==parentB}
+                        if(a!=null && b!=null){
+                            commit(LifePetRules.layEgg(pet,a,b,now))
+                        }
+                    },enabled=parentA.isNotBlank() && parentB.isNotBlank() &&
+                        parentA!=parentB && pet.supplies>=6,
+                        modifier=Modifier.fillMaxWidth()) {
+                        Text("素材6個でたまごを育てる")
+                    }
+                } else {
+                    Text("所持モンスターが2体になると、特徴を受け継ぐ卵を育てられる。",
+                        color=Color(0xFFCED9D5),fontSize=12.sp)
+                }
+                Text("誕生したモンスターは従来の所持一覧・図鑑にも登録。",
+                    color=Mint,fontSize=11.sp)
+                Text("生まれた数：${pet.bornCount}",color=Cream,fontSize=11.sp)
+            }
         }
+        if(roster.isNotEmpty()) {
+            Text("いっしょに暮らすモンスター",color=Cream,fontWeight=FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                roster.forEach {m ->
+                    FilterChip(selected=m.id==selected?.id,
+                        onClick={commit(LifePetRules.choose(pet,m.id))},
+                        label={Text(m.species.take(9))})
+                }
+            }
+        }
+        Text("LIFEの成長段階は外見プレビュー。従来の正式進化は別管理。" +
+            "歩数は取得可能な期間のみ集計、報酬の遡及は最大24時間。",
+            color=Color(0xFFBECBCB),fontSize=11.sp)
+        OutlinedButton(onClick=onOpenOldGame,modifier=Modifier.fillMaxWidth()) {
+            Text("従来のゲーム・モンスター工房")
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }

@@ -1,11 +1,10 @@
 package dev.glyphlife.monsterquest.model
 
+import java.util.UUID
+
 /**
- * Opt-in passive companion loop. Independent of QuestState so existing saves,
- * fusion, captures and progression remain untouched.
- *
- * There is no background execution: all elapsed-time rewards are calculated
- * when the app is next opened. The catch-up window is capped at 24 hours.
+ * LIFE owns its care progression; the existing QuestState roster remains
+ * the source of truth for the captured monsters and their artwork.
  */
 data class LifePetState(
     val lastUpdatedMs: Long = 0L,
@@ -18,7 +17,18 @@ data class LifePetState(
     val lastStepCounter: Long = -1L,
     val expeditions: Int = 0,
     val supplies: Int = 3,
-    val message: String = "新しい暮らしが始まった！"
+    val message: String = "新しい暮らしが始まった！",
+    val selectedMonsterId: String = "",
+    val journal: List<String> = emptyList(),
+    val lastPetMs: Long = 0L,
+    val lastPlayMs: Long = 0L,
+    val lastRestMs: Long = 0L,
+    val eggParentA: String = "",
+    val eggParentB: String = "",
+    val eggStartedMs: Long = 0L,
+    val eggStartSteps: Long = 0L,
+    val bornCount: Int = 0,
+    val sleeping: Boolean = false
 ) {
     val level: Int get() = (1 + experience / 120).coerceAtMost(50)
     val growthStage: Int get() = when {
@@ -26,64 +36,150 @@ data class LifePetState(
         level >= 8 -> 2
         else -> 1
     }
+    val hasEgg: Boolean get() = eggParentA.isNotBlank() && eggParentB.isNotBlank()
+    val mood: String get() = when {
+        sleeping -> "おやすみ中"
+        fullness<20 -> "おなかが空いた"
+        energy<20 -> "ねむそう"
+        friendship>=75 && fullness>=50 -> "ごきげん"
+        else -> "のんびり"
+    }
 }
 
 object LifePetRules {
-    private const val TEN_MINUTES_MS = 600_000L
+    private const val TICK_MS = 600_000L
     private const val MAX_CATCHUP_MS = 86_400_000L
+    private const val EGG_MS = 10_800_000L
+    private const val EGG_STEPS = 800L
 
     fun start(nowMs: Long): LifePetState = LifePetState(lastUpdatedMs=nowMs.coerceAtLeast(1L))
 
-    /** Offline catch-up. No assumed walking, exercise or sensor activity. */
-    fun advance(current: LifePetState, nowMs: Long): LifePetState {
-        if(nowMs <= current.lastUpdatedMs) return current
-        if(current.lastUpdatedMs <= 0L) return current.copy(lastUpdatedMs=nowMs)
-        val elapsed = (nowMs-current.lastUpdatedMs).coerceAtMost(MAX_CATCHUP_MS)
-        val ticks = (elapsed/TEN_MINUTES_MS).toInt()
+    private fun logged(s:LifePetState, text:String): LifePetState =
+        s.copy(message=text,journal=(listOf(text)+s.journal).take(12))
+
+    fun advance(current:LifePetState,nowMs:Long):LifePetState {
+        if(nowMs<=current.lastUpdatedMs) return current
+        if(current.lastUpdatedMs<=0L) return current.copy(lastUpdatedMs=nowMs)
+        val gap=nowMs-current.lastUpdatedMs
+        val ticks=(gap.coerceAtMost(MAX_CATCHUP_MS)/TICK_MS).toInt()
         if(ticks==0) return current
-        val priorTicks=current.elapsedTicks
-        val newTicks=(priorTicks+ticks).coerceAtMost(100_000_000L)
-        val hours=(newTicks/6-priorTicks/6).toInt()
-        val meals=(newTicks/3-priorTicks/3).toInt()
-        val finds=(newTicks/12-priorTicks/12).toInt().coerceAtMost(12)
-        val nextMs = if(nowMs-current.lastUpdatedMs > MAX_CATCHUP_MS) nowMs
-            else current.lastUpdatedMs + ticks*TEN_MINUTES_MS
-        return current.copy(
-            lastUpdatedMs=nextMs,elapsedTicks=newTicks,
-            experience=(current.experience + ticks*2).coerceAtMost(6000),
-            friendship=(current.friendship - hours).coerceAtLeast(0),
-            fullness=(current.fullness - meals).coerceAtLeast(0),
-            energy=(current.energy + ticks/2).coerceAtMost(100),
-            expeditions=(current.expeditions + finds).coerceAtMost(99999),
-            supplies=(current.supplies + finds).coerceAtMost(9999),
-            message=if(finds>0) "留守中に自分で冒険して、素材を${finds}個見つけた！"
-                else "留守中も少しずつ成長した"
+        val before=current.elapsedTicks
+        val after=(before+ticks).coerceAtMost(100_000_000L)
+        val hours=((after/6)-(before/6)).toInt()
+        val hunger=((after/3)-(before/3)).toInt()
+        val events=((after/12)-(before/12)).toInt().coerceAtMost(12)
+        val goodCare=current.fullness>=30 && current.friendship>=20
+        val earned=ticks*(if(goodCare)3 else 2)
+        val supplies=if(goodCare)events*2 else events
+        val energyChange=if(current.sleeping)ticks*2 else ((after/2)-(before/2)).toInt()
+        val nextTime=if(gap>MAX_CATCHUP_MS)nowMs else current.lastUpdatedMs+ticks*TICK_MS
+        val result=current.copy(
+            lastUpdatedMs=nextTime,elapsedTicks=after,
+            experience=(current.experience+earned).coerceAtMost(6000),
+            friendship=(current.friendship-hours).coerceAtLeast(0),
+            fullness=(current.fullness-hunger).coerceAtLeast(0),
+            energy=(current.energy+energyChange).coerceAtMost(100),
+            expeditions=(current.expeditions+events).coerceAtMost(99_999),
+            supplies=(current.supplies+supplies).coerceAtMost(9_999)
         )
+        return if(events>0) {
+            val themes=listOf("光るきのこ","古びた宝箱","珍しい木の実","小さな冒険道具")
+            val event=themes[(result.expeditions-1).coerceAtLeast(0)%themes.size]
+            logged(result,"ひとりでおでかけして、${event}を発見！素材+${supplies}")
+        } else if(result.growthStage>current.growthStage) {
+            logged(result,"成長段階が${result.growthStage}になった！")
+        } else result
     }
 
     fun feed(s:LifePetState):LifePetState =
-        if(s.supplies<=0) s.copy(message="ごはんの素材がないよ")
-        else s.copy(supplies=s.supplies-1,
-            fullness=(s.fullness+25).coerceAtMost(100),
-            friendship=(s.friendship+2).coerceAtMost(100),
-            message="ごはんをおいしそうに食べた！")
+        if(s.supplies<=0) logged(s,"ごはんの材料がないよ")
+        else logged(s.copy(supplies=s.supplies-1,
+            fullness=(s.fullness+30).coerceAtMost(100),
+            friendship=(s.friendship+3).coerceAtMost(100)),"おいしそうにごはんを食べた！")
 
-    fun pet(s:LifePetState):LifePetState =
-        s.copy(friendship=(s.friendship+4).coerceAtMost(100),
-            message="なでてもらってうれしそう！")
+    fun pet(s:LifePetState,nowMs:Long):LifePetState =
+        if(nowMs-s.lastPetMs<120_000L) s.copy(message="いまはゆっくりしているよ")
+        else logged(s.copy(lastPetMs=nowMs,
+            friendship=(s.friendship+5).coerceAtMost(100)),"なでてもらってごきげん！")
 
-    /** TYPE_STEP_COUNTER is cumulative since reboot; first reading is baseline. */
-    fun stepCounter(s:LifePetState, raw:Long):LifePetState {
-        if(raw<0L) return s
-        if(s.lastStepCounter<0L || raw<s.lastStepCounter)
-            return s.copy(lastStepCounter=raw, message="歩数センサーの基準値を設定した")
-        val delta=(raw-s.lastStepCounter).coerceAtMost(50_000L)
-        if(delta==0L) return s
-        val nextTotal=(s.steps+delta).coerceAtMost(10_000_000L)
-        val gained=((nextTotal/20)-(s.steps/20)).toInt().coerceAtLeast(0)
-        return s.copy(lastStepCounter=raw,steps=nextTotal,
-            experience=(s.experience+gained).coerceAtMost(6000),
-            energy=(s.energy+gained/5).coerceAtMost(100),
-            message=if(gained>0) "一緒に歩いて経験値+${gained}！" else s.message)
+    fun play(s:LifePetState,nowMs:Long):LifePetState = when {
+        s.sleeping -> s.copy(message="今はおやすみ中")
+        s.energy<15 -> s.copy(message="遊ぶ元気が足りないよ")
+        nowMs-s.lastPlayMs<600_000L -> s.copy(message="遊んだばかりだよ")
+        else -> logged(s.copy(lastPlayMs=nowMs,
+            energy=(s.energy-15).coerceAtLeast(0),
+            friendship=(s.friendship+6).coerceAtMost(100),
+            experience=(s.experience+12).coerceAtMost(6000)),"いっしょに遊んで経験値+12！")
     }
+
+    fun toggleSleep(s:LifePetState):LifePetState =
+        logged(s.copy(sleeping=!s.sleeping),
+            if(s.sleeping)"目を覚まして動き始めた！" else "ベッドでおやすみ…")
+
+    fun choose(s:LifePetState,id:String):LifePetState = s.copy(selectedMonsterId=id)
+
+    /** TYPE_STEP_COUNTER is cumulative since reboot. The initial sample is a baseline. */
+    fun stepCounter(s:LifePetState,raw:Long):LifePetState {
+        if(raw<0L)return s
+        if(s.lastStepCounter<0 || raw<s.lastStepCounter)
+            return s.copy(lastStepCounter=raw)
+        val delta=(raw-s.lastStepCounter).coerceAtMost(50_000L)
+        if(delta==0L)return s
+        val total=(s.steps+delta).coerceAtMost(10_000_000L)
+        val xp=((total/20)-(s.steps/20)).toInt().coerceAtLeast(0)
+        return s.copy(lastStepCounter=raw,steps=total,
+            experience=(s.experience+xp).coerceAtMost(6000),
+            energy=(s.energy+xp/5).coerceAtMost(100),
+            message=if(xp>0)"一緒に歩いて経験値+${xp}！" else s.message)
+    }
+
+    /** Create an egg without consuming the parents; one egg at a time. */
+    fun layEgg(s:LifePetState,a:WildMonster,b:WildMonster,nowMs:Long):LifePetState {
+        require(a.id!=b.id && !a.isBoss && !b.isBoss){"異なる通常モンスターを2体選ぼう"}
+        require(!s.hasEgg){"育てている卵があるよ"}
+        require(s.supplies>=6){"卵を育てる素材が6個必要"}
+        return logged(s.copy(supplies=s.supplies-6,
+            eggParentA=a.id,eggParentB=b.id,eggStartedMs=nowMs,
+            eggStartSteps=s.steps),"2体の特徴を受け継ぐ卵が生まれた！")
+    }
+
+    fun eggProgress(s:LifePetState,nowMs:Long):Float {
+        if(!s.hasEgg)return 0f
+        val time=(nowMs-s.eggStartedMs).coerceAtLeast(0L).toDouble()/EGG_MS
+        val walk=(s.steps-s.eggStartSteps).coerceAtLeast(0L).toDouble()/EGG_STEPS
+        return (time+walk).coerceIn(0.0,1.0).toFloat()
+    }
+
+    fun eggReady(s:LifePetState,nowMs:Long):Boolean =
+        s.hasEgg && eggProgress(s,nowMs)>=1f
+
+    fun hatchling(s:LifePetState,a:WildMonster,b:WildMonster):WildMonster {
+        require(s.hasEgg && a.id==s.eggParentA && b.id==s.eggParentB)
+        val base=FusionRules.preview(a,b)
+        // Stable egg identity prevents duplicate births after a crash between saves.
+        val childId=UUID.nameUUIDFromBytes(
+            "life-egg-v1|${s.eggParentA}|${s.eggParentB}|${s.eggStartedMs}"
+                .toByteArray(Charsets.UTF_8)).toString()
+        return TalentRules.awaken(base.copy(
+            id=childId,
+            species="子・${a.species.take(4)}×${b.species.take(4)}",
+            stage=1,level=1,xp=0,victories=0,
+            designSeed="life-egg-${a.id}-${b.id}-${s.eggStartedMs}",
+            originKind="LIFE_EGG",
+            originConditions="LIFE 卵：親 ${a.species} / ${b.species}",
+            description="2体の親から生まれた新しいモンスター。"
+        ))
+    }
+
+    fun cancelMissingParents(s:LifePetState):LifePetState =
+        if(!s.hasEgg)s else logged(s.copy(
+            eggParentA="",eggParentB="",eggStartedMs=0L,eggStartSteps=0L,
+            supplies=(s.supplies+3).coerceAtMost(9999)),
+            "親がいなくなったため孵化を中止。素材を3個返却したよ")
+
+    fun finishHatch(s:LifePetState,newborn:WildMonster):LifePetState =
+        logged(s.copy(eggParentA="",eggParentB="",eggStartedMs=0L,
+            eggStartSteps=0L,bornCount=(s.bornCount+1).coerceAtMost(9999),
+            selectedMonsterId=newborn.id),
+            "${newborn.species}が卵から生まれた！")
 }
