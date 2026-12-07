@@ -41,6 +41,7 @@ class LifePetStorage(context:Context) {
                         energy=r.optInt("energy",80).coerceIn(0,100),
                         lastPetMs=r.optLong("lastPetMs",0L).coerceAtLeast(0L),
                         lastPlayMs=r.optLong("lastPlayMs",0L).coerceAtLeast(0L),
+                        lastTripMs=r.optLong("lastTripMs",0L).coerceAtLeast(0L),
                         sleeping=r.optBoolean("sleeping",false)
                     )
                 }
@@ -62,6 +63,7 @@ class LifePetStorage(context:Context) {
                 journal=journal,
                 lastPetMs=o.optLong("lastPetMs",0L).coerceAtLeast(0L),
                 lastPlayMs=o.optLong("lastPlayMs",0L).coerceAtLeast(0L),
+                lastTripMs=o.optLong("lastTripMs",0L).coerceAtLeast(0L),
                 lastRestMs=o.optLong("lastRestMs",0L).coerceAtLeast(0L),
                 eggParentA=o.optString("eggParentA","").take(80),
                 eggParentB=o.optString("eggParentB","").take(80),
@@ -79,7 +81,7 @@ class LifePetStorage(context:Context) {
 
     fun save(s:LifePetState) {
         val o=JSONObject().apply {
-            put("schemaVersion",3)
+            put("schemaVersion",4)
             put("lastUpdatedMs",s.lastUpdatedMs)
             put("experience",s.experience)
             put("elapsedTicks",s.elapsedTicks)
@@ -105,6 +107,7 @@ class LifePetStorage(context:Context) {
                     put("energy",r.energy)
                     put("lastPetMs",r.lastPetMs)
                     put("lastPlayMs",r.lastPlayMs)
+                    put("lastTripMs",r.lastTripMs)
                     put("sleeping",r.sleeping)
                 })
             }
@@ -112,6 +115,7 @@ class LifePetStorage(context:Context) {
             put("journal",JSONArray(s.journal.take(12)))
             put("lastPetMs",s.lastPetMs)
             put("lastPlayMs",s.lastPlayMs)
+            put("lastTripMs",s.lastTripMs)
             put("lastRestMs",s.lastRestMs)
             put("eggParentA",s.eggParentA)
             put("eggParentB",s.eggParentB)

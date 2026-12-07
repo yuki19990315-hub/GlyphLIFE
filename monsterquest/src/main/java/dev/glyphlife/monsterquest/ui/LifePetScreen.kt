@@ -314,6 +314,11 @@ fun LifePetScreen(
                     Text("🎒 素材 ${pet.supplies}",color=Gold)
                     Text("🧭 ${pet.expeditions} 回",color=Cream)
                 }
+                OutlinedButton(
+                    onClick={commit(LifePetRules.shortTrip(pet,now))},
+                    modifier=Modifier.fillMaxWidth()) {
+                    Text("🌿 ちょっとおでかけ（元気20 / 5分に1回）")
+                }
                 if(counter==null) Text("歩数センサーなし：時間での育成は利用できます",
                     color=Color.LightGray,fontSize=11.sp)
                 else if(!permission) OutlinedButton(

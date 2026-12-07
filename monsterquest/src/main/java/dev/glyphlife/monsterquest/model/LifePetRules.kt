@@ -15,6 +15,7 @@ data class LifeResident(
     val energy:Int=80,
     val lastPetMs:Long=0L,
     val lastPlayMs:Long=0L,
+    val lastTripMs:Long=0L,
     val sleeping:Boolean=false
 ) {
     companion object {
@@ -22,7 +23,7 @@ data class LifeResident(
             experience=s.experience,elapsedTicks=s.elapsedTicks,
             friendship=s.friendship,fullness=s.fullness,
             energy=s.energy,lastPetMs=s.lastPetMs,
-            lastPlayMs=s.lastPlayMs,sleeping=s.sleeping)
+            lastPlayMs=s.lastPlayMs,lastTripMs=s.lastTripMs,sleeping=s.sleeping)
     }
 }
 
@@ -43,6 +44,7 @@ data class LifePetState(
     val journal: List<String> = emptyList(),
     val lastPetMs: Long = 0L,
     val lastPlayMs: Long = 0L,
+    val lastTripMs: Long = 0L,
     val lastRestMs: Long = 0L,
     val eggParentA: String = "",
     val eggParentB: String = "",
@@ -133,6 +135,27 @@ object LifePetRules {
             experience=(s.experience+12).coerceAtMost(6000)),"いっしょに遊んで経験値+12！")
     }
 
+    /** Brief optional outing makes the first minutes interactive, not a grind. */
+    fun shortTrip(s:LifePetState,nowMs:Long):LifePetState = when {
+        s.sleeping -> s.copy(message="いまはおやすみ中")
+        s.energy<20 -> s.copy(message="おでかけする元気が足りない")
+        s.fullness<10 -> s.copy(message="おでかけ前にごはんをあげよう")
+        nowMs-s.lastTripMs<300_000L -> s.copy(message="おでかけは5分に1回だよ")
+        else -> {
+            val discoveries=listOf("森で木の実を拾った","池のそばで光る石を見つけた",
+                "草むらで不思議な葉を見つけた","散歩中に古い道具を発見")
+            val text=discoveries[s.expeditions%discoveries.size]
+            logged(s.copy(lastTripMs=nowMs,
+                energy=(s.energy-20).coerceAtLeast(0),
+                fullness=(s.fullness-3).coerceAtLeast(0),
+                friendship=(s.friendship+1).coerceAtMost(100),
+                experience=(s.experience+20).coerceAtMost(6000),
+                expeditions=(s.expeditions+1).coerceAtMost(99_999),
+                supplies=(s.supplies+1).coerceAtMost(9_999)),
+                "${text}！ 素材+1、経験値+20")
+        }
+    }
+
     fun toggleSleep(s:LifePetState):LifePetState =
         logged(s.copy(sleeping=!s.sleeping),
             if(s.sleeping)"目を覚まして動き始めた！" else "ベッドでおやすみ…")
@@ -155,7 +178,7 @@ object LifePetRules {
             experience=next.experience,elapsedTicks=next.elapsedTicks,
             friendship=next.friendship,fullness=next.fullness,
             energy=next.energy,lastPetMs=next.lastPetMs,
-            lastPlayMs=next.lastPlayMs,sleeping=next.sleeping,
+            lastPlayMs=next.lastPlayMs,lastTripMs=next.lastTripMs,sleeping=next.sleeping,
             message="新しい仲間と過ごそう！"
         )
     }

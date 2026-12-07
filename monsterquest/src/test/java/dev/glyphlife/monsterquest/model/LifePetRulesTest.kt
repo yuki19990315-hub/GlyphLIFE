@@ -130,4 +130,23 @@ class LifePetRulesTest {
         assertEquals(newborn.id,completed.selectedMonsterId)
         assertEquals(350,LifePetRules.choose(completed,"a").experience)
     }
+
+    @Test fun manualOutingsGiveEarlyProgressWithoutSpamming() {
+        val initial=LifePetRules.start(t)
+        val trip=LifePetRules.shortTrip(initial,t)
+        assertEquals(20,trip.experience)
+        assertEquals(4,trip.supplies)
+        assertEquals(1,trip.expeditions)
+        assertEquals(60,trip.energy)
+        val spam=LifePetRules.shortTrip(trip,t+20L)
+        assertEquals(4,spam.supplies)
+        val rested=LifePetRules.shortTrip(trip,t+300_001L)
+        assertEquals(5,rested.supplies)
+        val hungry=LifePetRules.shortTrip(
+            initial.copy(fullness=0),t)
+        assertEquals(0,hungry.experience)
+        val asleep=LifePetRules.shortTrip(
+            initial.copy(sleeping=true),t)
+        assertEquals(0,asleep.experience)
+    }
 }
