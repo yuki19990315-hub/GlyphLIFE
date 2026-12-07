@@ -2,6 +2,7 @@ package dev.glyphlife.monsterquest.data
 
 import android.content.Context
 import dev.glyphlife.monsterquest.model.LifePetState
+import dev.glyphlife.monsterquest.model.LifeResident
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,6 +25,26 @@ class LifePetStorage(context:Context) {
                     if(text.isNotBlank())add(text)
                 }
             }
+            val savedProfiles=o.optJSONObject("residents")
+            val records=mutableMapOf<String,LifeResident>()
+            if(savedProfiles!=null) {
+                val keys=savedProfiles.keys()
+                while(keys.hasNext() && records.size<120) {
+                    val id=keys.next()
+                    val r=savedProfiles.optJSONObject(id) ?: continue
+                    if(id.length !in 1..80)continue
+                    records[id]=LifeResident(
+                        experience=r.optInt("experience",0).coerceIn(0,6000),
+                        elapsedTicks=r.optLong("elapsedTicks",0L).coerceIn(0L,100_000_000L),
+                        friendship=r.optInt("friendship",30).coerceIn(0,100),
+                        fullness=r.optInt("fullness",75).coerceIn(0,100),
+                        energy=r.optInt("energy",80).coerceIn(0,100),
+                        lastPetMs=r.optLong("lastPetMs",0L).coerceAtLeast(0L),
+                        lastPlayMs=r.optLong("lastPlayMs",0L).coerceAtLeast(0L),
+                        sleeping=r.optBoolean("sleeping",false)
+                    )
+                }
+            }
             LifePetState(
                 lastUpdatedMs=o.optLong("lastUpdatedMs",nowMs).coerceAtLeast(1L),
                 experience=o.optInt("experience",0).coerceIn(0,6000),
@@ -37,6 +58,7 @@ class LifePetStorage(context:Context) {
                 supplies=o.optInt("supplies",3).coerceIn(0,9999),
                 message=o.optString("message","おかえり！").take(160),
                 selectedMonsterId=o.optString("selectedMonsterId","").take(80),
+                residents=records,
                 journal=journal,
                 lastPetMs=o.optLong("lastPetMs",0L).coerceAtLeast(0L),
                 lastPlayMs=o.optLong("lastPlayMs",0L).coerceAtLeast(0L),
@@ -57,7 +79,7 @@ class LifePetStorage(context:Context) {
 
     fun save(s:LifePetState) {
         val o=JSONObject().apply {
-            put("schemaVersion",2)
+            put("schemaVersion",3)
             put("lastUpdatedMs",s.lastUpdatedMs)
             put("experience",s.experience)
             put("elapsedTicks",s.elapsedTicks)
@@ -70,6 +92,23 @@ class LifePetStorage(context:Context) {
             put("supplies",s.supplies)
             put("message",s.message.take(160))
             put("selectedMonsterId",s.selectedMonsterId)
+            val profiles=s.residents.toMutableMap()
+            if(s.selectedMonsterId.isNotBlank())
+                profiles[s.selectedMonsterId]=LifeResident.from(s)
+            val records=JSONObject()
+            profiles.entries.toList().takeLast(120).forEach { (id,r) ->
+                records.put(id,JSONObject().apply {
+                    put("experience",r.experience)
+                    put("elapsedTicks",r.elapsedTicks)
+                    put("friendship",r.friendship)
+                    put("fullness",r.fullness)
+                    put("energy",r.energy)
+                    put("lastPetMs",r.lastPetMs)
+                    put("lastPlayMs",r.lastPlayMs)
+                    put("sleeping",r.sleeping)
+                })
+            }
+            put("residents",records)
             put("journal",JSONArray(s.journal.take(12)))
             put("lastPetMs",s.lastPetMs)
             put("lastPlayMs",s.lastPlayMs)

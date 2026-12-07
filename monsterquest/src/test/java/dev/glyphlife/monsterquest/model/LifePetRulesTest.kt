@@ -99,4 +99,35 @@ class LifePetRulesTest {
         assertFalse(restored.hasEgg)
         assertEquals(4,restored.supplies)
     }
+
+    @Test fun individualPetsKeepTheirOwnCareAndLevels() {
+        val legacy=LifePetRules.start(t).copy(experience=450,friendship=83,
+            fullness=62,energy=40,supplies=10)
+        val first=LifePetRules.choose(legacy,"first")
+        assertEquals(450,first.experience)
+        val second=LifePetRules.choose(first,"second")
+        assertEquals(0,second.experience)
+        assertEquals(30,second.friendship)
+        val cared=LifePetRules.feed(second)
+        assertEquals(9,cared.supplies)
+        val returnFirst=LifePetRules.choose(cared,"first")
+        assertEquals(450,returnFirst.experience)
+        assertEquals(83,returnFirst.friendship)
+        assertEquals(62,returnFirst.fullness)
+        val returnSecond=LifePetRules.choose(returnFirst,"second")
+        assertEquals(100,returnSecond.fullness)
+        assertEquals(9,returnSecond.supplies)
+    }
+
+    @Test fun newbornStartsFreshWithoutResettingParentProgress() {
+        val start=LifePetRules.choose(
+            LifePetRules.start(t).copy(supplies=10,experience=350),"a")
+        val second=LifePetRules.choose(start,"b")
+        val egg=LifePetRules.layEgg(second,creature("a"),creature("b"),t)
+        val newborn=LifePetRules.hatchling(egg,creature("a"),creature("b"))
+        val completed=LifePetRules.finishHatch(egg,newborn)
+        assertEquals(0,completed.experience)
+        assertEquals(newborn.id,completed.selectedMonsterId)
+        assertEquals(350,LifePetRules.choose(completed,"a").experience)
+    }
 }

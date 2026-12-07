@@ -6,6 +6,26 @@ import java.util.UUID
  * LIFE owns its care progression; the existing QuestState roster remains
  * the source of truth for the captured monsters and their artwork.
  */
+/** Each companion has its own care/growth values. Resources and adventure log are shared. */
+data class LifeResident(
+    val experience:Int=0,
+    val elapsedTicks:Long=0L,
+    val friendship:Int=30,
+    val fullness:Int=75,
+    val energy:Int=80,
+    val lastPetMs:Long=0L,
+    val lastPlayMs:Long=0L,
+    val sleeping:Boolean=false
+) {
+    companion object {
+        fun from(s:LifePetState):LifeResident = LifeResident(
+            experience=s.experience,elapsedTicks=s.elapsedTicks,
+            friendship=s.friendship,fullness=s.fullness,
+            energy=s.energy,lastPetMs=s.lastPetMs,
+            lastPlayMs=s.lastPlayMs,sleeping=s.sleeping)
+    }
+}
+
 data class LifePetState(
     val lastUpdatedMs: Long = 0L,
     val experience: Int = 0,
@@ -19,6 +39,7 @@ data class LifePetState(
     val supplies: Int = 3,
     val message: String = "新しい暮らしが始まった！",
     val selectedMonsterId: String = "",
+    val residents: Map<String,LifeResident> = emptyMap(),
     val journal: List<String> = emptyList(),
     val lastPetMs: Long = 0L,
     val lastPlayMs: Long = 0L,
@@ -116,7 +137,28 @@ object LifePetRules {
         logged(s.copy(sleeping=!s.sleeping),
             if(s.sleeping)"目を覚まして動き始めた！" else "ベッドでおやすみ…")
 
-    fun choose(s:LifePetState,id:String):LifePetState = s.copy(selectedMonsterId=id)
+    /**
+     * Only the selected pet receives care/time XP. This prevents swapping pets
+     * from multiplying idle rewards. Stashed creatures retain their progress.
+     */
+    fun choose(s:LifePetState,id:String):LifePetState {
+        require(id.isNotBlank()){"モンスターIDがありません"}
+        if(s.selectedMonsterId==id)return s
+        if(s.selectedMonsterId.isBlank()) {
+            return s.copy(selectedMonsterId=id,
+                residents=s.residents+(id to LifeResident.from(s)))
+        }
+        val records=s.residents+(s.selectedMonsterId to LifeResident.from(s))
+        val next=records[id] ?: LifeResident()
+        return s.copy(
+            selectedMonsterId=id,residents=records,
+            experience=next.experience,elapsedTicks=next.elapsedTicks,
+            friendship=next.friendship,fullness=next.fullness,
+            energy=next.energy,lastPetMs=next.lastPetMs,
+            lastPlayMs=next.lastPlayMs,sleeping=next.sleeping,
+            message="新しい仲間と過ごそう！"
+        )
+    }
 
     /** TYPE_STEP_COUNTER is cumulative since reboot. The initial sample is a baseline. */
     fun stepCounter(s:LifePetState,raw:Long):LifePetState {
@@ -177,9 +219,10 @@ object LifePetRules {
             supplies=(s.supplies+3).coerceAtMost(9999)),
             "親がいなくなったため孵化を中止。素材を3個返却したよ")
 
-    fun finishHatch(s:LifePetState,newborn:WildMonster):LifePetState =
-        logged(s.copy(eggParentA="",eggParentB="",eggStartedMs=0L,
-            eggStartSteps=0L,bornCount=(s.bornCount+1).coerceAtMost(9999),
-            selectedMonsterId=newborn.id),
+    fun finishHatch(s:LifePetState,newborn:WildMonster):LifePetState {
+        val done=s.copy(eggParentA="",eggParentB="",eggStartedMs=0L,
+            eggStartSteps=0L,bornCount=(s.bornCount+1).coerceAtMost(9999))
+        return logged(choose(done,newborn.id),
             "${newborn.species}が卵から生まれた！")
+    }
 }

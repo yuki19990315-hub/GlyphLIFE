@@ -184,6 +184,14 @@ fun LifePetScreen(
         if(next!=pet){storage.save(next);pet=next}
     }
 
+    // Migration from v6.1: attach existing LIFE progress to the first pet.
+    // If a captured pet is later deleted, safely return to a visible resident.
+    LaunchedEffect(subject.id) {
+        if(pet.selectedMonsterId!=subject.id) {
+            commit(LifePetRules.choose(pet,subject.id))
+        }
+    }
+
     LaunchedEffect(visible) {
         if(visible) {
             val current=System.currentTimeMillis()
@@ -407,7 +415,7 @@ fun LifePetScreen(
                 }
             }
         }
-        Text("LIFEの成長段階は外見プレビュー。従来の正式進化は別管理。" +
+        Text("LIFEの成長値は選んだ個体ごとに保存。成長段階は外見プレビュー、正式進化は別管理。" +
             "歩数は取得可能な期間のみ集計、報酬の遡及は最大24時間。",
             color=Color(0xFFBECBCB),fontSize=11.sp)
         OutlinedButton(onClick=onOpenOldGame,modifier=Modifier.fillMaxWidth()) {
