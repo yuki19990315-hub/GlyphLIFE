@@ -149,4 +149,25 @@ class LifePetRulesTest {
             initial.copy(sleeping=true),t)
         assertEquals(0,asleep.experience)
     }
+
+    @Test fun threeOutingsUnlockAVisitorWithoutCombat() {
+        var state=LifePetRules.choose(LifePetRules.start(t),"first")
+        assertFalse(LifePetRules.meetingAvailable(state))
+        repeat(3) { n ->
+            state=LifePetRules.shortTrip(state,t+n*300_001L)
+        }
+        assertEquals(3,state.expeditions)
+        assertEquals(6,state.supplies)
+        assertTrue(LifePetRules.meetingAvailable(state))
+        assertEquals(1,LifePetRules.nextMeeting(state))
+        val visitor=creature("visitor","白い獣")
+        val welcomed=LifePetRules.befriend(state,visitor)
+        assertEquals(3,welcomed.supplies)
+        assertEquals(1,welcomed.befriended)
+        assertEquals(visitor.id,welcomed.selectedMonsterId)
+        assertFalse(LifePetRules.meetingAvailable(welcomed))
+        assertThrows(IllegalArgumentException::class.java) {
+            LifePetRules.befriend(welcomed,visitor)
+        }
+    }
 }

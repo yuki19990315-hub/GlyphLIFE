@@ -44,6 +44,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
+import java.util.UUID
 
 private val SkyInk=Color(0xFF0D1B24)
 private val Panel=Color(0xFF1D3037)
@@ -161,6 +162,7 @@ fun LifePetScreen(
     revision:Int,
     visible:Boolean,
     onHatch:(WildMonster)->Boolean,
+    onBefriend:(WildMonster)->Boolean,
     onSendGlyph:(WildMonster)->Unit,
     onOpenOldGame:()->Unit
 ) {
@@ -248,6 +250,27 @@ fun LifePetScreen(
         }
     }
 
+    val visitNumber=if(LifePetRules.meetingAvailable(pet))
+        LifePetRules.nextMeeting(pet) else 0
+    val visitor=remember(visitNumber) {
+        if(visitNumber<=0) null else {
+            val concepts=listOf(
+                "小さな火の狼 立派な尾", "青い水の竜 角", "草の精霊 花",
+                "雷の鳥 大きな翼", "白い光の獣", "闇の猫 長い尾"
+            )
+            val wild=OfflineMonsterForge.design(
+                concepts[(visitNumber-1)%concepts.size],
+                "life-visit-${visitNumber}"
+            )
+            wild.copy(
+                id=UUID.nameUUIDFromBytes(
+                    "life-visitor-v1|${visitNumber}".toByteArray(Charsets.UTF_8)).toString(),
+                level=1,stage=1,xp=0,victories=0,isBoss=false,
+                originKind="LIFE_VISIT",
+                originConditions="おでかけで出会った野生のモンスター（${visitNumber}回目）"
+            )
+        }
+    }
     val eggA=roster.firstOrNull{it.id==pet.eggParentA}
     val eggB=roster.firstOrNull{it.id==pet.eggParentB}
     val incubating=LifePetRules.eggProgress(pet,now)
@@ -318,6 +341,28 @@ fun LifePetScreen(
                     onClick={commit(LifePetRules.shortTrip(pet,now))},
                     modifier=Modifier.fillMaxWidth()) {
                     Text("🌿 ちょっとおでかけ（元気20 / 5分に1回）")
+                }
+                if(visitor!=null) {
+                    HorizontalDivider(color=Color(0xFF496067))
+                    Text("野生のモンスターが遊びに来た！",
+                        color=Gold,fontWeight=FontWeight.Bold,fontSize=13.sp)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        MonsterArtworkView(visitor,artwork,revision,Modifier.size(92.dp))
+                        Column(Modifier.weight(1f),
+                            verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Text("${visitor.species} / ${visitor.element}",
+                                color=Cream,fontSize=12.sp,maxLines=2)
+                            Button(
+                                onClick={
+                                    if(onBefriend(visitor)) {
+                                        commit(LifePetRules.befriend(pet,visitor))
+                                    }
+                                },
+                                enabled=pet.supplies>=3,
+                                contentPadding=PaddingValues(horizontal=6.dp)
+                            ) { Text("素材3個で仲間に",fontSize=11.sp) }
+                        }
+                    }
                 }
                 if(counter==null) Text("歩数センサーなし：時間での育成は利用できます",
                     color=Color.LightGray,fontSize=11.sp)

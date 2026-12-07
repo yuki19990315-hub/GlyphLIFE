@@ -51,6 +51,8 @@ data class LifePetState(
     val eggStartedMs: Long = 0L,
     val eggStartSteps: Long = 0L,
     val bornCount: Int = 0,
+    val befriended: Int = 0,
+    val claimedMeetings: Int = 0,
     val sleeping: Boolean = false
 ) {
     val level: Int get() = (1 + experience / 120).coerceAtMost(50)
@@ -234,6 +236,26 @@ object LifePetRules {
             originConditions="LIFE 卵：親 ${a.species} / ${b.species}",
             description="2体の親から生まれた新しいモンスター。"
         ))
+    }
+
+    /** Every three outings/expeditions can reveal a new resident. */
+    fun meetingAvailable(s:LifePetState):Boolean =
+        s.expeditions/3 > s.claimedMeetings
+
+    fun nextMeeting(s:LifePetState):Int =
+        s.claimedMeetings+1
+
+    fun befriend(s:LifePetState,visitor:WildMonster):LifePetState {
+        require(meetingAvailable(s)){"まだ新しいモンスターとは出会っていない"}
+        require(s.supplies>=3){"仲良くなるには素材が3つ必要"}
+        require(!visitor.isBoss){"特別なボスは迎えられません"}
+        val updated=s.copy(
+            supplies=s.supplies-3,
+            claimedMeetings=s.claimedMeetings+1,
+            befriended=(s.befriended+1).coerceAtMost(9999)
+        )
+        return logged(choose(updated,visitor.id),
+            "${visitor.species}が仲間になった！")
     }
 
     fun cancelMissingParents(s:LifePetState):LifePetState =

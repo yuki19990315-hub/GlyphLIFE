@@ -70,6 +70,8 @@ class LifePetStorage(context:Context) {
                 eggStartedMs=o.optLong("eggStartedMs",0L).coerceAtLeast(0L),
                 eggStartSteps=o.optLong("eggStartSteps",0L).coerceAtLeast(0L),
                 bornCount=o.optInt("bornCount",0).coerceIn(0,9999),
+                befriended=o.optInt("befriended",0).coerceIn(0,9999),
+                claimedMeetings=o.optInt("claimedMeetings",0).coerceIn(0,999999),
                 sleeping=o.optBoolean("sleeping",false)
             )
         }.getOrElse {
@@ -81,7 +83,7 @@ class LifePetStorage(context:Context) {
 
     fun save(s:LifePetState) {
         val o=JSONObject().apply {
-            put("schemaVersion",4)
+            put("schemaVersion",5)
             put("lastUpdatedMs",s.lastUpdatedMs)
             put("experience",s.experience)
             put("elapsedTicks",s.elapsedTicks)
@@ -122,6 +124,8 @@ class LifePetStorage(context:Context) {
             put("eggStartedMs",s.eggStartedMs)
             put("eggStartSteps",s.eggStartSteps)
             put("bornCount",s.bornCount)
+            put("befriended",s.befriended)
+            put("claimedMeetings",s.claimedMeetings)
             put("sleeping",s.sleeping)
         }
         check(prefs.edit().putString("pet_state",o.toString()).commit()) {

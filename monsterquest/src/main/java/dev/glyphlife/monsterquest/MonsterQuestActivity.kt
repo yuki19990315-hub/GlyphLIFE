@@ -474,6 +474,30 @@ class MonsterQuestActivity : ComponentActivity() {
                 }.onFailure { notify("進化失敗："+it.message) }
             }
 
+            /** One idempotent registration path for newborns and visiting wild pets. */
+            fun registerLifeMonster(wild:WildMonster):Boolean {
+                if(state.captures.any{it.id==wild.id})return true
+                if(state.captures.size>=100) {
+                    notify("所持枠がいっぱいです。先に仲間を整理してください")
+                    return false
+                }
+                return runCatching {
+                    val registered=wild.copy(pixels=artworkStore.glyphFor(wild))
+                    val catalog=if(state.catalog.any {
+                        it.species==registered.species && it.element==registered.element
+                    })state.catalog else (state.catalog+registered).takeLast(150)
+                    update(state.copy(
+                        captures=state.captures+registered,catalog=catalog,
+                        message="${registered.species}が新しい仲間になった！"))
+                    artworkRevision++
+                    notify("${registered.species}が仲間になった！")
+                    true
+                }.getOrElse {
+                    notify("仲間登録に失敗：${it.message ?: "保存処理に失敗"}")
+                    false
+                }
+            }
+
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Color(0xFFF5F5F5), background = Color(0xFF000000),
@@ -500,32 +524,8 @@ class MonsterQuestActivity : ComponentActivity() {
                             LifePetScreen(quest=state,artwork=artworkStore,
                                 revision=artworkRevision,visible=gameVisible,
                                 onSendGlyph=::sendGlyphToLife,
-                                onHatch={ baby ->
-                                    when {
-                                        state.captures.any { it.id==baby.id } -> true
-                                        state.captures.size>=100 -> {
-                                            notify("所持枠がいっぱいです。空きを作ってから孵化してね")
-                                            false
-                                        }
-                                        else -> runCatching {
-                                            val born=baby.copy(
-                                                pixels=artworkStore.glyphFor(baby))
-                                            val catalog=if(state.catalog.any {
-                                                it.species==born.species && it.element==born.element
-                                            }) state.catalog else
-                                                (state.catalog+born).takeLast(150)
-                                            update(state.copy(
-                                                captures=state.captures+born,catalog=catalog,
-                                                message="${born.species}が卵から誕生した！"))
-                                            artworkRevision++
-                                            notify("${born.species}が仲間になった！")
-                                            true
-                                        }.getOrElse {
-                                            notify("孵化に失敗：${it.message ?: "保存処理の失敗"}")
-                                            false
-                                        }
-                                    }
-                                },
+                                onHatch=::registerLifeMonster,
+                                onBefriend=::registerLifeMonster,
                                 onOpenOldGame={lifeMode=false})
                         } else when(selectedTab) {
                             QuestTab.HOME -> QuestHome(
