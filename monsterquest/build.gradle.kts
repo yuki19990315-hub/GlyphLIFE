@@ -11,8 +11,8 @@ android {
         applicationId = "dev.glyphlife.monsterquest"
         minSdk = 29
         targetSdk = 35
-        versionCode = 46
-        versionName = "5.8.1"
+        versionCode = 53
+        versionName = "6.1.0-life-preview"
     }
     buildFeatures { compose = true }
     // One fixed debug key for every CI build so users can update in
