@@ -36,10 +36,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import dev.glyphlife.monsterquest.LifePetWidgetProvider
 import dev.glyphlife.monsterquest.data.LifePetStorage
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
 
 private val SkyInk=Color(0xFF0D1B24)
@@ -191,6 +194,19 @@ fun LifePetScreen(
                 val next=System.currentTimeMillis()
                 now=next
                 commit(LifePetRules.advance(pet,next))
+            }
+        }
+    }
+
+    // Refresh widgets from the already-saved state off the UI thread.
+    // A short debounce prevents a pedometer event from triggering a redraw on
+    // every single sensor callback.
+    LaunchedEffect(pet.steps,pet.experience,pet.friendship,pet.fullness,
+        pet.supplies,pet.selectedMonsterId,visible) {
+        if(visible) {
+            delay(2500L)
+            withContext(Dispatchers.IO) {
+                LifePetWidgetProvider.refreshAll(context.applicationContext)
             }
         }
     }
