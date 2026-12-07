@@ -505,7 +505,8 @@ class MonsterQuestActivity : ComponentActivity() {
             ) {
                 Scaffold(
                     topBar={
-                        Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
+                        Surface(modifier=Modifier.statusBarsPadding(),
+                            tonalElevation=2.dp,color=Color(0xFF000000)) {
                             Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),
                                 horizontalArrangement=Arrangement.SpaceBetween,
                                 verticalAlignment=Alignment.CenterVertically) {

@@ -275,7 +275,7 @@ fun LifePetScreen(
     val eggB=roster.firstOrNull{it.id==pet.eggParentB}
     val incubating=LifePetRules.eggProgress(pet,now)
     Column(Modifier.fillMaxSize().background(SkyInk)
-        .verticalScroll(rememberScrollState()).padding(12.dp),
+        .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
             verticalAlignment=Alignment.CenterVertically) {
