@@ -15,6 +15,19 @@ class LifePetRulesTest {
         assertEquals(t+10L*86_400_000,c.lastUpdatedMs)
         assertEquals(288,c.experience)
     }
+    @Test fun frequentTicksMatchOfflineCatchup() {
+        val t=1_000_000L
+        val initial=LifePetRules.start(t)
+        val once=LifePetRules.advance(initial,t+7_200_000L)
+        var repeated=initial
+        repeat(12){index ->
+            repeated=LifePetRules.advance(repeated,t+(index+1)*600_000L)
+        }
+        assertEquals(once.expeditions,repeated.expeditions)
+        assertEquals(once.supplies,repeated.supplies)
+        assertEquals(once.experience,repeated.experience)
+        assertEquals(once.fullness,repeated.fullness)
+    }
     @Test fun stepsNeverGuessHistoricalSteps() {
         val a=LifePetRules.start(1_000)
         val b=LifePetRules.stepCounter(a,1_000)

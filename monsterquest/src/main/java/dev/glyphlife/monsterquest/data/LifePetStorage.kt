@@ -14,6 +14,7 @@ class LifePetStorage(context:Context) {
             LifePetState(
                 lastUpdatedMs=o.optLong("lastUpdatedMs",nowMs).coerceAtLeast(1L),
                 experience=o.optInt("experience",0).coerceIn(0,6000),
+                elapsedTicks=o.optLong("elapsedTicks",0L).coerceIn(0L,100_000_000L),
                 friendship=o.optInt("friendship",30).coerceIn(0,100),
                 fullness=o.optInt("fullness",75).coerceIn(0,100),
                 energy=o.optInt("energy",80).coerceIn(0,100),
@@ -27,7 +28,7 @@ class LifePetStorage(context:Context) {
     }
     fun save(s:LifePetState) {
         val o=JSONObject().apply {
-            put("lastUpdatedMs",s.lastUpdatedMs);put("experience",s.experience)
+            put("lastUpdatedMs",s.lastUpdatedMs);put("experience",s.experience);put("elapsedTicks",s.elapsedTicks)
             put("friendship",s.friendship);put("fullness",s.fullness)
             put("energy",s.energy);put("steps",s.steps)
             put("lastStepCounter",s.lastStepCounter)

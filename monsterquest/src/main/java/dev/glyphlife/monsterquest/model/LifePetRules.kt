@@ -10,6 +10,7 @@ package dev.glyphlife.monsterquest.model
 data class LifePetState(
     val lastUpdatedMs: Long = 0L,
     val experience: Int = 0,
+    val elapsedTicks: Long = 0L,
     val friendship: Int = 30,
     val fullness: Int = 75,
     val energy: Int = 80,
@@ -40,15 +41,18 @@ object LifePetRules {
         val elapsed = (nowMs-current.lastUpdatedMs).coerceAtMost(MAX_CATCHUP_MS)
         val ticks = (elapsed/TEN_MINUTES_MS).toInt()
         if(ticks==0) return current
-        val hours = ticks/6
-        val finds = (ticks/12).coerceAtMost(12)
+        val priorTicks=current.elapsedTicks
+        val newTicks=(priorTicks+ticks).coerceAtMost(100_000_000L)
+        val hours=(newTicks/6-priorTicks/6).toInt()
+        val meals=(newTicks/3-priorTicks/3).toInt()
+        val finds=(newTicks/12-priorTicks/12).toInt().coerceAtMost(12)
         val nextMs = if(nowMs-current.lastUpdatedMs > MAX_CATCHUP_MS) nowMs
             else current.lastUpdatedMs + ticks*TEN_MINUTES_MS
         return current.copy(
-            lastUpdatedMs=nextMs,
+            lastUpdatedMs=nextMs,elapsedTicks=newTicks,
             experience=(current.experience + ticks*2).coerceAtMost(6000),
             friendship=(current.friendship - hours).coerceAtLeast(0),
-            fullness=(current.fullness - ticks/3).coerceAtLeast(0),
+            fullness=(current.fullness - meals).coerceAtLeast(0),
             energy=(current.energy + ticks/2).coerceAtMost(100),
             expeditions=(current.expeditions + finds).coerceAtMost(99999),
             supplies=(current.supplies + finds).coerceAtMost(9999),
