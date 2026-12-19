@@ -97,6 +97,16 @@ data class DungeonRun(
     val fx: List<FxEvent> = emptyList(),
     /** One-shot combat-motion triggers from the latest action. */
     val motions: List<MotionEvent> = emptyList(),
+    /** Command-RPG battle in progress (redesign Phase 1);
+     *  exploration is paused while this is non-null. */
+    val battle: CommandBattle? = null,
+    /** Current HP per own-body id during this run. */
+    val partyHp: Map<String, Int> = emptyMap(),
+    /** Steps before another random encounter can trigger. */
+    val encounterGrace: Int = 0,
+    /** Boss depth already cleared on this run, so re-entering
+     *  the floor state never retriggers its boss battle. */
+    val bossClearedDepth: Int = 0,
     val message: String = "",
     val log: List<String> = emptyList()
 )
@@ -222,7 +232,7 @@ object DungeonRules {
     /** Item kinds the wandering merchant can stock (shop items,
      *  orbs and the torch). */
     val MERCHANT_POOL: List<String> = ITEM_KINDS.toList() +
-        ORB_KINDS + STONE_KIND
+        ORB_KINDS + STONE_KIND + EGG_KIND
 
     fun orbElement(kind: String): String? = when (kind) {
         "ORB_FIRE" -> "火"; "ORB_WATER" -> "水"; "ORB_GRASS" -> "草"
@@ -234,6 +244,10 @@ object DungeonRules {
 
     /** The nameless magic stone: name it to fix its spell. */
     const val STONE_KIND = "STONE"
+
+    /** A base-body egg; buying/picking one up increments
+     *  QuestState.eggs instead of occupying the bag. */
+    const val EGG_KIND = "EGG"
 
     /** Bag kind prefix for a named stone; the full kind is
      *  "STONE_NAMED:<id>" and the spell data lives in
@@ -254,7 +268,7 @@ object DungeonRules {
      */
     fun isPersistableItem(kind: String, namedIds: Set<String>): Boolean =
         kind in ITEM_KINDS || kind in ORB_KINDS ||
-            kind == STONE_KIND ||
+            kind == STONE_KIND || kind == EGG_KIND ||
             (stoneIdOf(kind)?.let { it in namedIds } == true)
 
     /** Bag/storage row label; named stones show their spell. */
@@ -281,6 +295,7 @@ object DungeonRules {
         "ORB_LIGHT" -> "ひかりの玉"
         "ORB_DARK" -> "やみの玉"
         "STONE" -> "無銘の魔石"
+        "EGG" -> "素体の卵"
         else -> if (kind.startsWith(NAMED_PREFIX)) "命名済み魔石"
             else kind
     }
@@ -293,6 +308,7 @@ object DungeonRules {
         "APPLE" -> 20
         "TORCH" -> 80
         "STONE" -> 500
+        "EGG" -> OwnMonsterRules.EGG_PRICE
         else -> 0
     }
 
@@ -2482,11 +2498,15 @@ object DungeonRules {
         if (kind !in ev.stock) return state
         val price = merchantPrice(kind)
         if (state.tapRun.gold < price ||
-            state.bagItems.size >= BAG_CAP) return state
+            (kind != EGG_KIND && state.bagItems.size >= BAG_CAP))
+            return state
         return state.copy(
             tapRun = state.tapRun.copy(
                 gold = state.tapRun.gold - price),
-            bagItems = state.bagItems + kind,
+            bagItems = if (kind == EGG_KIND) state.bagItems
+                else state.bagItems + kind,
+            eggs = if (kind == EGG_KIND)
+                (state.eggs + 1).coerceAtMost(999) else state.eggs,
             dungeonRun = say(run.copy(event = ev.copy(done = true)),
                 "行商人「まいどあり！」 " + itemLabel(kind) + " を買った"))
     }
@@ -2543,10 +2563,14 @@ object DungeonRules {
         if (state.maxDepth < ITEM_SHOP_DEPTH) return state
         val price = itemPrice(kind)
         if (price <= 0 || state.tapRun.gold < price ||
-            state.bagItems.size >= BAG_CAP) return state
+            (kind != EGG_KIND && state.bagItems.size >= BAG_CAP))
+            return state
         return state.copy(
             tapRun = state.tapRun.copy(gold = state.tapRun.gold - price),
-            bagItems = state.bagItems + kind
+            bagItems = if (kind == EGG_KIND) state.bagItems
+                else state.bagItems + kind,
+            eggs = if (kind == EGG_KIND)
+                (state.eggs + 1).coerceAtMost(999) else state.eggs
         )
     }
 
