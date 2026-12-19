@@ -914,7 +914,9 @@ object CommandBattleRules {
                     if (target != null) {
                         val bonus = actor.attackBonus +
                             if (actor.side == "OWN")
-                                next.dungeonRun.attackBonus else 0
+                                next.dungeonRun.attackBonus +
+                                    next.attackUpgrade * 2
+                            else 0
                         strike(actor, target, actor.attack + bonus,
                             actor.element, "こうげき")
                     }
