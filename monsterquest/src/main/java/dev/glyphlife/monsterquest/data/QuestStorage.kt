@@ -200,6 +200,9 @@ class QuestStorage(context: Context) {
                 ownPartyIds = redesign.ownPartyIds,
                 heldParts = redesign.heldParts,
                 eggs = redesign.eggs,
+                hallOfFameBodies = redesign.hallOfFameBodies,
+                heldPartSources = redesign.heldPartSources,
+                sourceBattleCounts = redesign.sourceBattleCounts,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),

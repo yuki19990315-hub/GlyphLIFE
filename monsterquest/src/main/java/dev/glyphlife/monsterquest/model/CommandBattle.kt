@@ -31,19 +31,35 @@ data class BattleActor(
     val poisonTurns: Int = 0,
     val attackBonus: Int = 0,
     /** Boss-only: catalogue part ids visibly worn by the boss. */
-    val wornPartIds: List<String> = emptyList()
+    val wornPartIds: List<String> = emptyList(),
+    /** Part breaking (idea 3): parts that can be targeted.
+     *  Ordinary enemies expose their donor part; bosses expose
+     *  the parts they wear. */
+    val breakablePartIds: List<String> = emptyList(),
+    val partDamage: Map<String, Int> = emptyMap(),
+    val brokenPartIds: Set<String> = emptySet()
 ) {
     val alive: Boolean get() = hp > 0
     val wornParts: List<PartDef>
         get() = wornPartIds.mapNotNull(PartCatalogue::byId)
+    val breakableParts: List<PartDef>
+        get() = breakablePartIds.mapNotNull(PartCatalogue::byId)
+    val brokenParts: List<PartDef>
+        get() = brokenPartIds.mapNotNull(PartCatalogue::byId)
+    fun partThreshold(partId: String): Int =
+        if (isBoss) (maxHp * 0.20).toInt().coerceAtLeast(1)
+        else (maxHp * 0.35).toInt().coerceAtLeast(1)
 }
 
 data class BattleCommand(
-    /** ATTACK / SKILL / ITEM / FLEE. */
+    /** ATTACK / SKILL / SYNERGY / ITEM / FLEE. */
     val kind: String,
     val targetId: String = "",
     val partId: String = "",
-    val itemKind: String = ""
+    val itemKind: String = "",
+    val synergyId: String = "",
+    /** Part breaking: aim this attack at an enemy part. */
+    val breakPartId: String = ""
 )
 
 data class CommandBattle(
@@ -126,6 +142,8 @@ object CommandBattleRules {
         area: String = "cave"
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
+        // After retiring the last body, an egg must hatch first.
+        if (OwnMonsterRules.party(ready).isEmpty()) return ready
         val legacy = DungeonRules.start(ready, rng, area)
         val hp = fullPartyHp(ready)
         val run = syncParty(ready, legacy.dungeonRun.copy(
@@ -200,7 +218,10 @@ object CommandBattleRules {
             dexRare = before.dexRare,
             ownBodies = before.ownBodies,
             ownPartyIds = before.ownPartyIds,
-            heldParts = before.heldParts
+            heldParts = before.heldParts,
+            hallOfFameBodies = before.hallOfFameBodies,
+            heldPartSources = before.heldPartSources,
+            sourceBattleCounts = before.sourceBattleCounts
         )
 
         // Eggs picked up from the floor go to the egg count,
@@ -444,7 +465,8 @@ object CommandBattleRules {
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
         val run = ready.dungeonRun
-        if (!run.active || foes.isEmpty()) return ready
+        if (!run.active || foes.isEmpty() ||
+            OwnMonsterRules.party(ready).isEmpty()) return ready
         val hp = partyHp(ready)
         val own = OwnMonsterRules.party(ready).mapIndexed { i, body ->
             val stats = OwnMonsterRules.stats(body)
@@ -485,8 +507,16 @@ object CommandBattleRules {
                 // Boss exception: large form, random worn parts.
                 wornPartIds = if (boss && foe.isBoss)
                     PartCatalogue.rollBossParts(rng).map { it.id }
-                else emptyList()
-            )
+                else emptyList(),
+                breakablePartIds = if (boss && foe.isBoss)
+                    emptyList() // filled from worn parts below
+                else PartCatalogue.dropsFor(foe.species)
+                    .map { it.id }
+            ).let { actor ->
+                if (actor.isBoss)
+                    actor.copy(breakablePartIds = actor.wornPartIds)
+                else actor
+            }
         }
         val bossActor = enemies.firstOrNull { it.isBoss }
         val intro = if (boss) {
@@ -549,7 +579,7 @@ object CommandBattleRules {
     ): Boolean = when (command.kind) {
         "ATTACK" -> battle.enemyActors.any {
             it.alive && it.id == command.targetId
-        }
+        } && validBreakTarget(battle, command)
         "SKILL" -> {
             val body = state.ownBodies.firstOrNull {
                 it.id == actor.bodyId
@@ -558,11 +588,37 @@ object CommandBattleRules {
             body != null && part != null &&
                 body.slots[part.slot] == part.id &&
                 validSkillTarget(battle, actor, part.skill,
-                    command.targetId)
+                    command.targetId) &&
+                validBreakTarget(battle, command, part.skill)
+        }
+        "SYNERGY" -> {
+            val body = state.ownBodies.firstOrNull {
+                it.id == actor.bodyId
+            }
+            val synergy = SynergyCatalogue.byId(command.synergyId)
+            body != null && synergy != null &&
+                synergy in SynergyCatalogue.unlocked(body) &&
+                validSkillTarget(battle, actor, synergy.skill,
+                    command.targetId) &&
+                validBreakTarget(battle, command, synergy.skill)
         }
         "ITEM" -> validItemCommand(state, battle, command)
         "FLEE" -> !battle.boss
         else -> false
+    }
+
+    private fun validBreakTarget(
+        battle: CommandBattle, command: BattleCommand,
+        skill: PartSkill? = null
+    ): Boolean {
+        if (command.breakPartId.isBlank()) return true
+        if (skill != null && (skill.scope != SkillScope.ENEMY ||
+                skill.effect == PartEffect.HEAL ||
+                skill.effect == PartEffect.BUFF)) return false
+        val target = battle.actor(command.targetId) ?: return false
+        return target.alive && target.side == "ENEMY" &&
+            command.breakPartId in target.breakablePartIds &&
+            command.breakPartId !in target.brokenPartIds
     }
 
     private fun validSkillTarget(
@@ -641,13 +697,36 @@ object CommandBattleRules {
         }
         fun damage(
             target: BattleActor, amount: Int,
-            attacker: BattleActor?
+            attacker: BattleActor?, breakPartId: String = ""
         ): Int {
             val current = actor(target.id) ?: return 0
             if (!current.alive) return 0
             val dealt = amount.coerceAtLeast(1)
             val hp = (current.hp - dealt).coerceAtLeast(0)
-            replace(current.copy(hp = hp))
+            var updated = current.copy(hp = hp)
+            if (attacker?.side == "OWN" &&
+                current.side == "ENEMY" &&
+                breakPartId in current.breakablePartIds &&
+                breakPartId !in current.brokenPartIds) {
+                val total = (current.partDamage[breakPartId] ?: 0) +
+                    dealt
+                val threshold = current.partThreshold(breakPartId)
+                updated = updated.copy(
+                    partDamage = current.partDamage +
+                        (breakPartId to total),
+                    brokenPartIds = if (total >= threshold)
+                        current.brokenPartIds + breakPartId
+                    else current.brokenPartIds)
+                if (total >= threshold) {
+                    val part = PartCatalogue.byId(breakPartId)
+                    addLog("部位破壊！ " + current.name + "の「" +
+                        (part?.name ?: breakPartId) +
+                        "」を壊した！ ドロップ率アップ！")
+                    val (bx, by) = coords(current)
+                    fx += FxEvent(DungeonRules.FX_EXPLOSION, bx, by)
+                }
+            }
+            replace(updated)
             if (attacker != null) motion(attacker,
                 DungeonRules.MOTION_ATTACK)
             motion(current, DungeonRules.MOTION_HIT)
@@ -696,7 +775,7 @@ object CommandBattleRules {
             attacker: BattleActor, target: BattleActor,
             base: Int, element: String, label: String,
             drainFraction: Double = 0.0, sleepTurns: Int = 0,
-            poisonTurns: Int = 0
+            poisonTurns: Int = 0, breakPartId: String = ""
         ) {
             val currentAttacker = actor(attacker.id) ?: return
             val currentTarget = actor(target.id) ?: return
@@ -707,7 +786,7 @@ object CommandBattleRules {
                 attackerHpFrac = currentAttacker.hp.toDouble() /
                     currentAttacker.maxHp)
             val dealt = damage(currentTarget, hit.dmg,
-                currentAttacker)
+                currentAttacker, breakPartId)
             val after = actor(currentTarget.id)
             if (after != null && after.alive) {
                 replace(after.copy(
@@ -724,45 +803,79 @@ object CommandBattleRules {
                 DungeonRules.skillNote(hit.skill))
             checkEnd()
         }
+        fun applySkill(
+            attacker: BattleActor, skill: PartSkill,
+            element: String, label: String,
+            command: BattleCommand, multiplier: Double,
+            power: Int
+        ) {
+            val targets = retarget(command, attacker, skill.scope)
+            when (skill.effect) {
+                PartEffect.HEAL -> {
+                    val amount = (attacker.attack * multiplier)
+                        .toInt() + power
+                    var total = 0
+                    for (target in targets) total += heal(target, amount)
+                    addLog(attacker.name + "の" + label +
+                        "！ HP+" + total)
+                }
+                PartEffect.BUFF -> {
+                    val bonus = power.coerceAtLeast(1)
+                    for (target in targets) {
+                        val current = actor(target.id) ?: continue
+                        replace(current.copy(
+                            attackBonus = current.attackBonus + bonus))
+                    }
+                    addLog(attacker.name + "の" + label +
+                        "！ 攻撃+" + bonus)
+                }
+                else -> {
+                    val base = (attacker.attack * multiplier)
+                        .toInt() + power + attacker.attackBonus
+                    for (target in targets) {
+                        if (result.isNotEmpty()) break
+                        strike(attacker, target, base, element,
+                            label,
+                            drainFraction = skill.drain,
+                            sleepTurns = skill.sleepTurns,
+                            poisonTurns = skill.poisonTurns,
+                            breakPartId = command.breakPartId)
+                    }
+                }
+            }
+        }
         fun useSkill(
             attacker: BattleActor, part: PartDef,
             command: BattleCommand
         ) {
-            val skill = part.skill
-            val targets = retarget(command, attacker, skill.scope)
-            when (skill.effect) {
-                PartEffect.HEAL -> {
-                    val amount = (attacker.attack *
-                        skill.multiplier).toInt() + skill.power
-                    var total = 0
-                    for (target in targets) total += heal(target, amount)
-                    addLog(attacker.name + "の" + skill.name +
-                        "！ HP+" + total)
-                }
-                PartEffect.BUFF -> {
-                    for (target in targets) {
-                        val current = actor(target.id) ?: continue
-                        replace(current.copy(
-                            attackBonus = current.attackBonus +
-                                skill.power))
-                    }
-                    addLog(attacker.name + "の" + skill.name +
-                        "！ 攻撃+" + skill.power)
-                }
-                else -> {
-                    val base = (attacker.attack *
-                        skill.multiplier).toInt() + skill.power +
-                        attacker.attackBonus
-                    for (target in targets) {
-                        if (result.isNotEmpty()) break
-                        strike(attacker, target, base, part.element,
-                            skill.name,
-                            drainFraction = skill.drain,
-                            sleepTurns = skill.sleepTurns,
-                            poisonTurns = skill.poisonTurns)
-                    }
-                }
+            val body = next.ownBodies.firstOrNull {
+                it.id == attacker.bodyId
             }
+            val multiplier = if (body != null)
+                OwnMonsterRules.skillMultiplier(body, part)
+            else part.skill.multiplier
+            val profLevel = if (body != null)
+                OwnMonsterRules.proficiencyLevel(
+                    OwnMonsterRules.proficiencyUses(body, part.id))
+            else 1
+            if (body != null) {
+                next = next.copy(ownBodies = next.ownBodies.map {
+                    if (it.id == body.id)
+                        OwnMonsterRules.recordSkillUse(it, part.id)
+                    else it
+                })
+            }
+            applySkill(attacker, part.skill, part.element,
+                part.skill.name, command, multiplier,
+                part.skill.power + (profLevel - 1) * 2)
+        }
+        fun useSynergy(
+            attacker: BattleActor, synergy: SynergyDef,
+            command: BattleCommand
+        ) {
+            applySkill(attacker, synergy.skill, synergy.element,
+                "シナジー「" + synergy.name + "」", command,
+                synergy.skill.multiplier, synergy.skill.power)
         }
         fun consumeItem(kind: String) {
             next = next.copy(
@@ -802,7 +915,8 @@ object CommandBattleRules {
                         sleepTurns = if (NamingMagic.EFFECT_FREEZE
                             in spell.effects) 2 else 0,
                         poisonTurns = if (NamingMagic.EFFECT_POISON
-                            in spell.effects) 3 else 0)
+                            in spell.effects) 3 else 0,
+                        breakPartId = command.breakPartId)
                     total += before - (actor(target.id)?.hp ?: 0)
                 }
                 if (NamingMagic.EFFECT_DRAIN in spell.effects &&
@@ -838,7 +952,8 @@ object CommandBattleRules {
                     val target = retarget(command, actor,
                         SkillScope.ENEMY).firstOrNull() ?: return
                     strike(actor, target, 16 + next.dungeonRun.depth,
-                        element, DungeonRules.itemLabel(kind))
+                        element, DungeonRules.itemLabel(kind),
+                        breakPartId = command.breakPartId)
                 }
             }
         }
@@ -848,6 +963,23 @@ object CommandBattleRules {
             val target = if (rng.nextInt(100) < 35)
                 targets.minByOrNull { it.hp } ?: targets.first()
             else targets[rng.nextInt(targets.size)]
+            // Bosses may trigger synergies of their worn parts.
+            if (actor.isBoss) {
+                val synergies = SynergyCatalogue.unlocked(
+                    actor.wornPartIds.toSet())
+                if (synergies.isNotEmpty() &&
+                    rng.nextInt(100) < 35) {
+                    val synergy = synergies[
+                        rng.nextInt(synergies.size)]
+                    val targetId = when (synergy.skill.scope) {
+                        SkillScope.ALLY, SkillScope.ALL_ALLIES,
+                        SkillScope.SELF -> actor.id
+                        else -> target.id
+                    }
+                    return BattleCommand("SYNERGY", targetId,
+                        synergyId = synergy.id)
+                }
+            }
             // Bosses use the skills of the parts they wear.
             if (actor.isBoss && actor.wornParts.isNotEmpty() &&
                 rng.nextInt(100) < 55) {
@@ -907,6 +1039,12 @@ object CommandBattleRules {
                     val part = PartCatalogue.byId(command.partId)
                     if (part != null) useSkill(actor, part, command)
                 }
+                "SYNERGY" -> {
+                    val synergy = SynergyCatalogue.byId(
+                        command.synergyId)
+                    if (synergy != null)
+                        useSynergy(actor, synergy, command)
+                }
                 "ITEM" -> useItem(actor, command)
                 else -> {
                     val target = retarget(command, actor,
@@ -918,7 +1056,8 @@ object CommandBattleRules {
                                     next.attackUpgrade * 2
                             else 0
                         strike(actor, target, actor.attack + bonus,
-                            actor.element, "こうげき")
+                            actor.element, "こうげき",
+                            breakPartId = command.breakPartId)
                     }
                 }
             }
@@ -979,20 +1118,48 @@ object CommandBattleRules {
             else 20 + next.dungeonRun.depth * 5
         }
         val drops = mutableListOf<PartDef>()
+        val dropSources = mutableMapOf<String, String>()
+        val areaLabel = when (next.dungeonRun.area) {
+            "forest" -> "もり"
+            "ocean" -> "うみ"
+            "volcano" -> "かざん"
+            else -> "どうくつ"
+        }
+        fun recordDrop(part: PartDef, enemy: BattleActor) {
+            drops += part
+            dropSources[part.id] = enemy.name + "（" + areaLabel +
+                " B" + next.dungeonRun.depth + "F）"
+        }
         var eggGain = 0
         for (enemy in enemies) {
             if (enemy.isBoss) {
-                // Guaranteed: one of the parts the boss wore.
+                // Guaranteed: one of the parts the boss wore;
+                // a broken worn part is the one you get.
+                val broken = enemy.brokenParts
                 val worn = enemy.wornParts
-                drops += if (worn.isNotEmpty())
-                    worn[rng.nextInt(worn.size)]
-                else PartCatalogue.rollBossParts(rng).first()
+                recordDrop(when {
+                    broken.isNotEmpty() ->
+                        broken[rng.nextInt(broken.size)]
+                    worn.isNotEmpty() ->
+                        worn[rng.nextInt(worn.size)]
+                    else -> PartCatalogue.rollBossParts(rng).first()
+                }, enemy)
                 if (enemy.species ==
                     SpeciesCatalog.FINAL_BOSS.name ||
                     rng.nextInt(100) < 35) eggGain++
             } else {
-                PartCatalogue.rollDrop(enemy.species, rng)
-                    ?.let(drops::add)
+                val broken = enemy.brokenParts
+                if (broken.isNotEmpty()) {
+                    // Part breaking: 8% -> 60% for broken parts.
+                    for (part in broken) {
+                        if (rng.nextInt(100) <
+                            PartCatalogue.BROKEN_DROP_PERCENT)
+                            recordDrop(part, enemy)
+                    }
+                } else {
+                    PartCatalogue.rollDrop(enemy.species, rng)
+                        ?.let { recordDrop(it, enemy) }
+                }
                 if (rng.nextInt(100) < 1) eggGain++
             }
         }
@@ -1000,6 +1167,8 @@ object CommandBattleRules {
         val partyIds = OwnMonsterRules.party(next)
             .map { it.id }.toSet()
         val hp = hpIn.toMutableMap()
+        val bossNames = enemies.filter { it.isBoss }
+            .map { it.name }
         val grownBodies = next.ownBodies.map { body ->
             if (body.id !in partyIds) body
             else {
@@ -1017,7 +1186,16 @@ object CommandBattleRules {
                                 OwnMonsterRules.stats(grown).maxHp)
                     }
                 }
-                grown
+                if (bossNames.isEmpty()) grown
+                else grown.copy(history = grown.history +
+                    bossNames.map { bossName ->
+                        BodyHistoryEvent("BOSS_DEFEAT",
+                            OwnMonsterRules.today(),
+                            bossName + "を倒した（" + areaLabel +
+                                " B" + next.dungeonRun.depth +
+                                "F）",
+                            areaLabel)
+                    })
             }
         }
         val held = next.heldParts.toMutableMap()
@@ -1050,9 +1228,14 @@ object CommandBattleRules {
                 fx = bossFx,
                 motions = motions
             ), hp)
+        val sourceKey = next.dungeonRun.area
         next = next.copy(
             ownBodies = grownBodies,
             heldParts = held,
+            heldPartSources = next.heldPartSources + dropSources,
+            sourceBattleCounts = next.sourceBattleCounts +
+                (sourceKey to
+                    (next.sourceBattleCounts[sourceKey] ?: 0) + 1),
             eggs = (next.eggs + eggGain).coerceAtMost(999),
             dexKills = dexKills,
             finalBossKills = next.finalBossKills + enemies.count {
