@@ -143,6 +143,22 @@ data class QuestState(
      *  kind strings; the generated spells live here, keyed by
      *  the same id (see NamingMagic). */
     val namedStones: List<NamedStone> = emptyList(),
+    /** Redesign Phase 1: the player's own grafted monsters.
+     *  Old saves load with one starter body (see QuestStorage). */
+    val ownBodies: List<OwnMonster> = listOf(OwnMonsterRules.starter()),
+    /** Up to three own-body ids taken into the dungeon. */
+    val ownPartyIds: List<String> = listOf(OwnMonsterRules.STARTER_ID),
+    /** Ungrafted parts in storage: part id -> count. */
+    val heldParts: Map<String, Int> = emptyMap(),
+    /** Unhatched base-body eggs. */
+    val eggs: Int = 0,
+    /** Completed bodies retired to the hall of fame (idea 7). */
+    val hallOfFameBodies: List<OwnMonster> = emptyList(),
+    /** Where each held part was obtained, for history (idea 5). */
+    val heldPartSources: Map<String, String> = emptyMap(),
+    /** Battle wins per source key; Phase-2 place-lord hook
+     *  (idea 6). Phase 1 keys are area placeholders. */
+    val sourceBattleCounts: Map<String, Int> = emptyMap(),
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,

@@ -99,6 +99,9 @@ class QuestStorage(context: Context) {
                 (bagLoaded + storageLoaded).any {
                     it == DungeonRules.namedKind(ns.id) }
             }
+            // Redesign Phase 1 fields; absent in old saves,
+            // which load with one starter body.
+            val redesign = RedesignSaveCodec.decode(obj, pet)
             QuestState(
                 companion = pet,
                 roadGearOwned = ownedGear,
@@ -193,6 +196,13 @@ class QuestStorage(context: Context) {
                 } ?: emptySet(),
                 comboCount = obj.optInt("comboCount", 0).coerceIn(0, 999999),
                 namedStones = namedLoaded,
+                ownBodies = redesign.ownBodies,
+                ownPartyIds = redesign.ownPartyIds,
+                heldParts = redesign.heldParts,
+                eggs = redesign.eggs,
+                hallOfFameBodies = redesign.hallOfFameBodies,
+                heldPartSources = redesign.heldPartSources,
+                sourceBattleCounts = redesign.sourceBattleCounts,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),
@@ -296,6 +306,7 @@ class QuestStorage(context: Context) {
                         .put("range", ns.spell.range))
                 }
             })
+            .put("redesign", RedesignSaveCodec.encode(s))
             .put("dexOwned", JSONArray().apply {
                 s.dexOwned.sorted().forEach { put(it) }
             })
