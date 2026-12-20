@@ -66,7 +66,7 @@ jobs:
   # an actual Android-rendered screen, not a code-only illustration. It costs
   # emulator minutes and therefore is not run on every routine patch.
   ui-screenshot:
-    name: Inspect actual Monster Quest exploration on emulator
+    name: Inspect actual Monster Quest LIFE home on emulator
     if: github.event_name == 'push' && contains(github.event.head_commit.message, '[ui-qa]')
     runs-on: ubuntu-latest
     steps:
@@ -102,31 +102,30 @@ jobs:
           else
             echo 'KVM device unavailable; the emulator may be slow'
           fi
-      - name: Boot emulator and photograph the genuine Compose UI
+      - name: Boot emulator and capture LIFE home plus scrollable content
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 480
-          disable-animations: true
+          disable-animations: false
           script: |
             adb shell wm size 1080x2400
             adb shell wm density 420
             adb install monsterquest/build/outputs/apk/debug/monsterquest-debug.apk
             adb shell am start -n dev.glyphlife.monsterquest/.MonsterQuestActivity
-            sleep 6
-            adb shell input tap 410 2255
-            sleep 5
+            sleep 10
             mkdir -p monsterquest/build/ui-screenshot
-            adb shell screencap -p /sdcard/monsterquest-explore.png
-            adb pull /sdcard/monsterquest-explore.png monsterquest/build/ui-screenshot/explore.png
+            adb shell screencap -p /sdcard/mq-life-home.png
+            adb pull /sdcard/mq-life-home.png monsterquest/build/ui-screenshot/life-home.png
+            adb shell input swipe 520 1760 520 680 420
+            sleep 3
+            adb shell screencap -p /sdcard/mq-life-lower.png
+            adb pull /sdcard/mq-life-lower.png monsterquest/build/ui-screenshot/life-lower.png
             adb shell uiautomator dump /sdcard/monsterquest-screen.xml || true
             adb pull /sdcard/monsterquest-screen.xml monsterquest/build/ui-screenshot/accessibility.xml || true
-            # CI runner executes each YAML script line in its own shell.
-            # Keep the battle search loop together and save the enemy screenshot.
-            bash scripts/capture_monsterquest_battle.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

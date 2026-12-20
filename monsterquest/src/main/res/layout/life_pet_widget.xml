@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/life_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:padding="10dp"
+    android:background="@drawable/life_widget_panel">
+    <ImageView android:id="@+id/life_widget_monster"
+        android:layout_width="88dp" android:layout_height="88dp"
+        android:contentDescription="いっしょに暮らすモンスター"
+        android:scaleType="fitCenter"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical"
+        android:layout_marginStart="8dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="MONSTER QUEST LIFE" android:textColor="#F1D39C"
+            android:textStyle="bold" android:textSize="11sp" android:maxLines="1"/>
+        <TextView android:id="@+id/life_widget_name"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#FFFFFF" android:textStyle="bold"
+            android:textSize="14sp" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/life_widget_level"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#B8E4C8" android:textSize="12sp" android:maxLines="1"/>
+        <TextView android:id="@+id/life_widget_care"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#E0E8DC" android:textSize="11sp" android:maxLines="1"/>
+        <TextView android:id="@+id/life_widget_adventure"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="#E0E8DC" android:textSize="11sp" android:maxLines="1"/>
+    </LinearLayout>
+</LinearLayout>

@@ -36,6 +36,7 @@ import dev.glyphlife.monsterquest.ui.MonsterArt
 import dev.glyphlife.monsterquest.ui.MonsterPortrait
 import dev.glyphlife.monsterquest.ui.MonsterBrightnessPreview
 import dev.glyphlife.monsterquest.ui.MonsterArtworkView
+import dev.glyphlife.monsterquest.ui.LifePetScreen
 import dev.glyphlife.monsterquest.ui.CaptureLab
 import dev.glyphlife.monsterquest.ui.QuestTab
 import dev.glyphlife.monsterquest.ui.QuestHome
@@ -90,6 +91,7 @@ class MonsterQuestActivity : ComponentActivity() {
                 })
             }
             var selectedTab by remember { mutableStateOf(QuestTab.DUNGEON) }
+            var lifeMode by remember { mutableStateOf(true) }
             // A composition may remain alive while the Activity is stopped.
             // Pause all clocks and release a held direction on backgrounding,
             // then flush the latest state (including uncheckpointed taps).
@@ -472,6 +474,30 @@ class MonsterQuestActivity : ComponentActivity() {
                 }.onFailure { notify("進化失敗："+it.message) }
             }
 
+            /** One idempotent registration path for newborns and visiting wild pets. */
+            fun registerLifeMonster(wild:WildMonster):Boolean {
+                if(state.captures.any{it.id==wild.id})return true
+                if(state.captures.size>=100) {
+                    notify("所持枠がいっぱいです。先に仲間を整理してください")
+                    return false
+                }
+                return runCatching {
+                    val registered=wild.copy(pixels=artworkStore.glyphFor(wild))
+                    val catalog=if(state.catalog.any {
+                        it.species==registered.species && it.element==registered.element
+                    })state.catalog else (state.catalog+registered).takeLast(150)
+                    update(state.copy(
+                        captures=state.captures+registered,catalog=catalog,
+                        message="${registered.species}が新しい仲間になった！"))
+                    artworkRevision++
+                    notify("${registered.species}が仲間になった！")
+                    true
+                }.getOrElse {
+                    notify("仲間登録に失敗：${it.message ?: "保存処理に失敗"}")
+                    false
+                }
+            }
+
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = Color(0xFFF5F5F5), background = Color(0xFF000000),
@@ -479,15 +505,30 @@ class MonsterQuestActivity : ComponentActivity() {
             ) {
                 Scaffold(
                     topBar={
-                        Surface(tonalElevation=2.dp,color=Color(0xFF000000)) {
-                            Text("MONSTER QUEST / v6.0",Modifier.padding(14.dp),
-                                style=MaterialTheme.typography.titleMedium,
-                                color=Color(0xFFF5F5F5))
+                        Surface(modifier=Modifier.statusBarsPadding(),
+                            tonalElevation=2.dp,color=Color(0xFF000000)) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),
+                                horizontalArrangement=Arrangement.SpaceBetween,
+                                verticalAlignment=Alignment.CenterVertically) {
+                                Text("MONSTER QUEST / LIFE",Modifier.padding(4.dp),
+                                    style=MaterialTheme.typography.titleMedium,
+                                    color=Color(0xFFF5F5F5))
+                                if(!lifeMode) TextButton(onClick={lifeMode=true}) {
+                                    Text("LIFEに戻る")
+                                }
+                            }
                         }
                     },
                 ) { padding ->
                     Box(Modifier.fillMaxSize().padding(padding)) {
-                        when(selectedTab) {
+                        if(lifeMode) {
+                            LifePetScreen(quest=state,artwork=artworkStore,
+                                revision=artworkRevision,visible=gameVisible,
+                                onSendGlyph=::sendGlyphToLife,
+                                onHatch=::registerLifeMonster,
+                                onBefriend=::registerLifeMonster,
+                                onOpenOldGame={lifeMode=false})
+                        } else when(selectedTab) {
                             QuestTab.HOME -> QuestHome(
                                 state=state,store=artworkStore,revision=artworkRevision,
                                 onSelectParty={ memberId ->
@@ -598,7 +639,7 @@ class MonsterQuestActivity : ComponentActivity() {
                                 onRetreat={update(ChallengeRules.retreat(state))}
                             )
                         }
-                        if(selectedTab!=QuestTab.DUNGEON) {
+                        if(!lifeMode && selectedTab!=QuestTab.DUNGEON) {
                             TextButton(onClick={ selectedTab=QuestTab.DUNGEON },
                                 modifier=Modifier.align(Alignment.TopStart)) {
                                 Text("◀ 街へ",color=Color(0xFFF5F5F5))
