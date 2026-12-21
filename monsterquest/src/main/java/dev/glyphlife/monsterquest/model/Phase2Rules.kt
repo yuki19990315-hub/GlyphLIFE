@@ -433,6 +433,6 @@ object Phase2Rules {
             "闇" -> "魔王"
             else -> "覇王"
         }
-        return title + body.baseSpecies
+        return title + body.name
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.FilterQuality
@@ -50,6 +51,7 @@ import dev.glyphlife.monsterquest.pixel.ParticleFx
 import dev.glyphlife.monsterquest.pixel.TransitionMath
 import dev.glyphlife.monsterquest.pixel.TransitionPattern
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.*
 import kotlinx.coroutines.Job
@@ -893,7 +895,7 @@ private fun OwnMonsterPanel(
                 ChimeraSprite(body, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(body.name + "（" + body.baseSpecies + "） Lv" +
+                    Text(body.name + " Lv" +
                         body.level +
                         if (body.evolved)
                             " ★進化「" + body.evolutionName + "」"
@@ -1166,8 +1168,8 @@ private fun OwnMonsterPanel(
                 ChimeraSprite(body, Modifier.size(72.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("★ " + body.name + "（" + body.baseSpecies +
-                        "） Lv" + body.level + " " +
+                    Text("★ " + body.name +
+                        " Lv" + body.level + " " +
                         body.aptitude.growthLabel + "・" +
                         body.aptitude.affinityElement + "適性" +
                         if (body.aptitude.shiny) "・色違い" else "",
@@ -1214,7 +1216,7 @@ private fun OwnMonsterPanel(
                 contentAlignment = Alignment.Center) {
                 ChimeraSprite(build, Modifier.size(144.dp))
             }
-            Text(build.name + "（" + build.baseSpecies + "） " +
+            Text(build.name + " " +
                 build.aptitude.growthLabel + "・" +
                 build.aptitude.affinityElement + "適性" +
                 if (build.aptitude.shiny) "・★色違い" else "",
@@ -2460,6 +2462,30 @@ private fun BattlePanel(
     }
 
     @Composable
+    fun CompactButton(
+        label: String, modifier: Modifier = Modifier,
+        enabled: Boolean = true,
+        color: Color = Color(0xFF262626),
+        fontSize: Int = 12,
+        onClick: () -> Unit
+    ) {
+        Button(onClick = onClick, enabled = enabled,
+            modifier = modifier,
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(
+                horizontal = 2.dp, vertical = 0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = color,
+                contentColor = Color.White,
+                disabledContainerColor = Color(0xFF1C1C1C),
+                disabledContentColor = Color(0xFF666666))) {
+            Text(label, fontSize = fontSize.sp,
+                lineHeight = (fontSize + 2).sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+
+    @Composable
     fun EnemyView(actor: BattleActor, modifier: Modifier) {
         val wild = remember(actor.id, actor.species) {
             WildMonster(
@@ -2474,7 +2500,7 @@ private fun BattlePanel(
             (actor.species + "|" + it) in
                 state.discoveredWeaknesses
         }
-        Column(modifier
+        Column(modifier.fillMaxHeight()
             .border(1.dp,
                 if (pendingKind != null && actor.alive)
                     Color(0xFFFFC107) else Color.Transparent,
@@ -2491,11 +2517,18 @@ private fun BattlePanel(
                         intent.kind == IntentKind.BIG_MOVE)
                         DRed else Color(0xFFFFC107),
                     fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelSmall)
-            }
+                    fontSize = 10.sp, lineHeight = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            } ?: Spacer(Modifier.height(12.dp))
             MonsterStaticSprite(
                 wild,
-                Modifier.size(if (actor.isBoss) 104.dp else 72.dp),
+                Modifier.size(when {
+                    actor.breakableParts.size >= 4 -> 36.dp
+                    actor.isBoss -> 58.dp
+                    actor.breakableParts.size == 3 -> 42.dp
+                    else -> 50.dp
+                }),
                 store, revision,
                 direction =
                     dev.glyphlife.monsterquest.pixel.SpriteDir.LEFT,
@@ -2505,32 +2538,40 @@ private fun BattlePanel(
             Text(actor.name + if (actor.rare) " ★" else "",
                 color = if (actor.alive) DText else DMuted,
                 fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelMedium)
+                fontSize = 12.sp, lineHeight = 14.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             SegmentedBar(
                 if (actor.maxHp <= 0) 0f
                 else actor.hp / actor.maxHp.toFloat(),
                 modifier = Modifier.fillMaxWidth(),
                 fill = if (actor.hp <= actor.maxHp / 4) DRed
                     else Color(0xFFF5F5F5),
-                height = 7.dp)
+                height = 5.dp)
             Text("HP " + actor.hp + "/" + actor.maxHp + " " +
-                actor.element + "属性",
-                color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
-            if (discovered.isNotEmpty()) {
-                Text("発見済み弱点: " +
-                    discovered.joinToString("・"),
-                    color = Color(0xFFFFC107),
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            if (element != null && actor.alive) {
-                Text(Phase4BattleRules.reactionPreview(
+                actor.element + "属性" +
+                if (actor.isBoss) "・部位確定" else "",
+                color = DMuted, fontSize = 10.sp,
+                lineHeight = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            val reactionText = if (element != null &&
+                    actor.alive)
+                Phase4BattleRules.reactionPreview(
                     element, actor.element) +
                     if ((actor.species + "|" + element) in
                         state.discoveredWeaknesses)
-                        "　弱点！" else "",
+                        " 弱点！" else ""
+            else ""
+            val weakText = if (discovered.isNotEmpty())
+                "弱点:" + discovered.joinToString("・") else ""
+            if (reactionText.isNotBlank() ||
+                    weakText.isNotBlank()) {
+                Text(listOf(reactionText, weakText)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" "),
                     color = Color(0xFF8FE3FF),
-                    style = MaterialTheme.typography.labelSmall)
+                    fontSize = 9.sp, lineHeight = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
             for (part in actor.breakableParts) {
                 val broken = part.id in actor.brokenPartIds
@@ -2539,8 +2580,8 @@ private fun BattlePanel(
                     .coerceAtLeast(0)
                 val charged = part.id == actor.chargedPartId &&
                     actor.intentKind == IntentKind.CHARGE.name
-                Box(Modifier.fillMaxWidth()
-                    .padding(vertical = 2.dp)
+                Box(Modifier.fillMaxWidth().height(19.dp)
+                    .padding(vertical = 1.dp)
                     .background(
                         when {
                             broken -> Color(0xFF262626)
@@ -2555,24 +2596,20 @@ private fun BattlePanel(
                         if (pendingKind != null)
                             chooseOnTarget(actor, part.id)
                     }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 3.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center) {
-                    Text("[" + part.slot.icon + "] " + part.name +
-                        if (broken) "（破壊！）"
-                        else " 耐久" + remaining + "/" +
+                    Text((if (charged) "核!" else "") +
+                        "[" + part.slot.icon + "]" + part.name +
+                        if (broken) " 破壊"
+                        else " " + remaining + "/" +
                             actor.partThreshold(part.id) +
-                            " 率" + CommandBattleRules
+                            "・" + CommandBattleRules
                                 .dropChancePercent(actor, part.id,
-                                    dropBonus) + "%" +
-                            if (charged) " ←大技の核！" else "",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall)
+                                    dropBonus) + "%",
+                        color = Color.White, fontSize = 9.sp,
+                        lineHeight = 11.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
-            }
-            if (actor.isBoss) {
-                Text("倒すと着けているパーツ1個確定",
-                    color = DMuted,
-                    style = MaterialTheme.typography.labelSmall)
             }
             val status = listOfNotNull(
                 if (actor.sleep > 0) "眠り/麻痺" else null,
@@ -2588,8 +2625,9 @@ private fun BattlePanel(
                 if (actor.defending) "防御中" else null)
             if (status.isNotEmpty()) Text(
                 status.joinToString(" "),
-                color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
+                color = DMuted, fontSize = 9.sp,
+                lineHeight = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 
@@ -2599,7 +2637,7 @@ private fun BattlePanel(
             it.id == actor.bodyId
         }
         val motion = motionAt(actor.slotIndex, 10)
-        Column(modifier
+        Column(modifier.fillMaxHeight()
             .border(1.dp,
                 if (actor.id == awaiting?.id) DRed
                 else Color.Transparent,
@@ -2607,7 +2645,7 @@ private fun BattlePanel(
             .padding(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (body != null) {
-                ChimeraSprite(body, Modifier.size(96.dp),
+                ChimeraSprite(body, Modifier.size(62.dp),
                     animated = actor.alive,
                     lunge = if (motion?.motion ==
                         DungeonRules.MOTION_ATTACK) 1f else 0f,
@@ -2617,442 +2655,656 @@ private fun BattlePanel(
             Text(actor.name,
                 color = if (actor.alive) DText else DMuted,
                 fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelMedium)
+                fontSize = 12.sp, lineHeight = 14.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             SegmentedBar(
                 if (actor.maxHp <= 0) 0f
                 else actor.hp / actor.maxHp.toFloat(),
                 modifier = Modifier.fillMaxWidth(),
                 fill = if (actor.hp <= actor.maxHp / 4) DRed
                     else Color(0xFF7DFF9A),
-                height = 7.dp)
+                height = 5.dp)
             Text("HP " + actor.hp + "/" + actor.maxHp + " " +
                 actor.element + "属性",
-                color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
+                color = DMuted, fontSize = 10.sp,
+                lineHeight = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
             Text("AP " + "●".repeat(actor.ap) +
                 "○".repeat((Phase4BattleRules.MAX_AP -
-                    actor.ap).coerceAtLeast(0)) + " " + actor.ap,
-                color = Color(0xFF8FE3FF),
-                style = MaterialTheme.typography.labelSmall)
-            if (battle.round <= actor.defenselessUntilRound) {
-                Text("無防備！", color = DRed,
-                    style = MaterialTheme.typography.labelSmall)
-            }
+                    actor.ap).coerceAtLeast(0)) + " " + actor.ap +
+                if (battle.round <=
+                        actor.defenselessUntilRound)
+                    " 無防備!" else "",
+                color = if (battle.round <=
+                        actor.defenselessUntilRound) DRed
+                    else Color(0xFF8FE3FF),
+                fontSize = 10.sp, lineHeight = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 
+    // One-screen battle layout (user feedback 2026-12-21):
+    // no scroll container anywhere in the selection flow.
+    // Height is budgeted by weight — enemies / party / command
+    // region — so a 360x640dp portrait screen still fits the
+    // header, turn order, both rows, two log lines and the
+    // full command grid; taller phones just get more air.
     Box(Modifier.fillMaxSize().background(Color(0xF2000000))
-        .padding(12.dp)) {
-        Column(Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        .padding(6.dp)) {
+        Column(Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth().height(24.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 DotText(if (battle.boss) "BOSS" else "BATTLE",
-                    dot = 2.6.dp, color = DRed)
-                Spacer(Modifier.width(10.dp))
+                    dot = 2.2.dp, color = DRed)
+                Spacer(Modifier.width(8.dp))
                 Text("ラウンド" + battle.round +
                     if (battle.lastChainCount > 0)
                         "　弱点連鎖" + battle.lastChainCount
                     else "",
-                    color = DMuted,
-                    style = MaterialTheme.typography.labelMedium)
+                    color = DMuted, fontSize = 11.sp,
+                    lineHeight = 13.sp, maxLines = 1)
             }
-            Spacer(Modifier.height(4.dp))
             Text("行動順: " + CommandBattleRules
                 .turnOrder(battle).joinToString(" → ") {
                     it.name + if (it.side == "OWN") "" else "（敵）"
-                }, color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth()) {
+                }, color = DMuted, fontSize = 10.sp,
+                lineHeight = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().height(14.dp))
+            Row(Modifier.fillMaxWidth().weight(1.05f)) {
                 for (actor in battle.enemyActors) {
                     EnemyView(actor, Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(4.dp))
             RedRule()
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().weight(0.68f)) {
                 for (actor in battle.ownActors) {
                     OwnView(actor, Modifier.weight(1f))
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            for (line in battle.log.takeLast(4)) {
-                Text("> " + line, color = DText,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxWidth().height(28.dp)) {
+                for (line in battle.log.takeLast(2)) {
+                    Text("> " + line, color = DText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp, lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(14.dp))
+                }
             }
-            Spacer(Modifier.height(8.dp))
-            // Presentation controls: speed / tactics / chart.
-            Row(Modifier.fillMaxWidth()) {
-                listOf("等速", "倍速", "スキップ")
-                    .forEachIndexed { i, label ->
-                        Button(
-                            onClick = {
-                                onState(state.copy(battleSpeed = i))
-                            },
-                            modifier = Modifier.weight(1f)
-                                .padding(horizontal = 2.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor =
-                                    if (state.battleSpeed == i) DRed
-                                    else Color(0xFF262626),
-                                contentColor = Color.White)
-                        ) { Text(label) }
+            Column(Modifier.fillMaxWidth().weight(1.3f),
+                verticalArrangement =
+                    Arrangement.spacedBy(3.dp)) {
+                // Command title + presentation controls in one
+                // compact row: speed and tactics cycle on tap,
+                // the element chart replaces the command area
+                // instead of pushing it off-screen.
+                Row(Modifier.fillMaxWidth().height(30.dp),
+                    verticalAlignment =
+                        Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.spacedBy(4.dp)) {
+                    Text(awaiting?.let {
+                            it.name + "のコマンド AP" + it.ap
+                        } ?: "バトル",
+                        color = DText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp, lineHeight = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f))
+                    CompactButton(
+                        listOf("等速", "倍速", "スキップ")[
+                            state.battleSpeed.coerceIn(0, 2)],
+                        Modifier.width(54.dp).fillMaxHeight(),
+                        color = if (state.battleSpeed == 0)
+                            Color(0xFF262626) else DRed,
+                        fontSize = 11) {
+                        onState(state.copy(battleSpeed =
+                            (state.battleSpeed + 1) % 3))
                     }
-                Button(
-                    onClick = { chartOpen = !chartOpen },
-                    modifier = Modifier.weight(1f)
-                        .padding(horizontal = 2.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (chartOpen)
+                    CompactButton(
+                        "作戦:" + when (tactics) {
+                            null -> "手動"
+                            Tactics.AGGRESSIVE -> "がんがん"
+                            Tactics.CAREFUL -> "いのち"
+                            Tactics.PART_HUNTER -> "パーツ"
+                            Tactics.WEAKNESS_HUNTER -> "弱点"
+                        },
+                        Modifier.width(92.dp).fillMaxHeight(),
+                        color = if (tactics == null)
+                            Color(0xFF262626) else DRed,
+                        fontSize = 11) {
+                        val options = listOf("") +
+                            Tactics.entries.map { it.name }
+                        val next = options[
+                            (options.indexOf(state.battleTactics)
+                                .coerceAtLeast(0) + 1) %
+                                options.size]
+                        onState(state.copy(battleTactics = next))
+                    }
+                    CompactButton("相性表",
+                        Modifier.width(52.dp).fillMaxHeight(),
+                        color = if (chartOpen)
                             Color(0xFF8A6D00)
                         else Color(0xFF262626),
-                        contentColor = Color.White)
-                ) { Text("相性表") }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        onState(state.copy(battleTactics = ""))
-                    },
-                    modifier = Modifier.weight(1f)
-                        .padding(horizontal = 2.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (tactics == null) DRed
-                        else Color(0xFF262626),
-                        contentColor = Color.White)
-                ) { Text("手動") }
-                for (policy in Tactics.entries) {
-                    Button(
-                        onClick = {
-                            onState(state.copy(
-                                battleTactics = policy.name))
-                        },
-                        modifier = Modifier.weight(1.4f)
-                            .padding(horizontal = 2.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor =
-                                if (tactics == policy) DRed
-                                else Color(0xFF262626),
-                            contentColor = Color.White)
-                    ) {
-                        Text(policy.labelJa,
-                            style = MaterialTheme.typography
-                                .labelSmall)
+                        fontSize = 11) {
+                        chartOpen = !chartOpen
                     }
                 }
-            }
-            if (tactics != null) {
-                Text("さくせん「" + tactics.labelJa + "」: " +
-                    tactics.descriptionJa,
-                    color = DMuted,
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            if (chartOpen) {
-                Spacer(Modifier.height(6.dp))
-                Text("属性反応表（行=攻撃側、列=防御側）",
-                    color = DText, fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelMedium)
-                val elements = Phase4BattleRules.ELEMENTS
-                Text("　　" + elements.joinToString("　　"),
-                    color = DMuted,
-                    style = MaterialTheme.typography.labelSmall)
-                for (atk in elements) {
-                    Text(atk + " " + elements.joinToString(" ") {
-                        def ->
-                            val reaction = Phase4BattleRules
-                                .reaction(atk, def)
-                            val mark = when (DungeonRules
-                                .effectiveness(atk, def)) {
-                                1.5 -> "◎"
-                                0.67 -> "△"
-                                else -> "・"
-                            }
-                            mark + (reaction?.nameJa ?: "なし")
-                        }, color = DText,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-                Text("◎効果ばつぐん1.5倍　△いまひとつ0.67倍",
-                    color = DMuted,
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            Spacer(Modifier.height(8.dp))
-            if (awaiting == null) {
-                Text("…", color = DMuted)
-            } else if (tactics != null) {
-                Text(awaiting.name + "はさくせんで行動中…",
-                    color = DText, fontWeight = FontWeight.Bold)
-            } else if (pendingKind != null) {
-                val part = PartCatalogue.byId(pendingPartId)
-                val allyTargets = pendingKind == "ITEM" &&
-                    pendingItemKind in listOf(
-                        "POTION", "APPLE", "POWER") ||
-                    pendingKind == "SKILL" &&
-                        part?.skill?.scope == SkillScope.ALLY ||
-                    pendingKind == "SYNERGY" &&
-                        SynergyCatalogue.byId(pendingSynergyId)
-                            ?.skill?.scope == SkillScope.ALLY
-                Text(awaiting.name + "の対象を選ぶ" +
-                    if (pendingKind == "STRIP")
-                        "（部位バッジをタップ）" else
-                        "（敵か部位バッジをタップ）",
-                    color = DText, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                val targets = if (allyTargets) battle.ownActors
-                    else battle.enemyActors.filter { it.alive }
-                Row(Modifier.fillMaxWidth()) {
-                    for (target in targets) {
-                        Column(Modifier.weight(1f)
-                            .padding(horizontal = 3.dp)) {
-                            Button(
-                                onClick = { chooseOnTarget(target) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(6.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DRed,
-                                    contentColor = Color.White)
-                            ) { Text(target.name) }
-                            val element = pendingElement()
-                            if (element != null &&
-                                target.side == "ENEMY") {
-                                Text(Phase4BattleRules
-                                    .reactionPreview(element,
-                                        target.element),
-                                    color = Color(0xFF8FE3FF),
-                                    style = MaterialTheme.typography
-                                        .labelSmall)
+                when {
+                    chartOpen -> {
+                        Text("属性反応表（行=攻撃側、列=防御側）",
+                            color = DText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp, lineHeight = 14.sp,
+                            maxLines = 1)
+                        val elements =
+                            Phase4BattleRules.ELEMENTS
+                        Text("　　" +
+                            elements.joinToString("　　"),
+                            color = DMuted, fontSize = 9.sp,
+                            lineHeight = 11.sp, maxLines = 1)
+                        for (atk in elements) {
+                            Text(atk + " " +
+                                elements.joinToString(" ") { def ->
+                                    val reaction =
+                                        Phase4BattleRules
+                                            .reaction(atk, def)
+                                    val mark = when (
+                                        DungeonRules
+                                            .effectiveness(
+                                                atk, def)) {
+                                        1.5 -> "◎"
+                                        0.67 -> "△"
+                                        else -> "・"
+                                    }
+                                    mark + (reaction?.nameJa
+                                        ?: "なし")
+                                }, color = DText, fontSize = 9.sp,
+                                lineHeight = 11.sp, maxLines = 1,
+                                overflow =
+                                    TextOverflow.Ellipsis)
+                        }
+                        Text("◎効果ばつぐん1.5倍　△いまひとつ0.67倍",
+                            color = DMuted, fontSize = 9.sp,
+                            lineHeight = 11.sp, maxLines = 1)
+                        Spacer(Modifier.weight(1f))
+                    }
+                    awaiting == null -> {
+                        Text("…", color = DMuted,
+                            fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                    }
+                    tactics != null -> {
+                        Text(awaiting.name +
+                            "はさくせんで行動中…",
+                            color = DText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp, lineHeight = 14.sp,
+                            maxLines = 1)
+                        Text("さくせん「" + tactics.labelJa +
+                            "」: " + tactics.descriptionJa,
+                            color = DMuted, fontSize = 10.sp,
+                            lineHeight = 12.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.weight(1f))
+                    }
+                    pendingKind != null -> {
+                        val part =
+                            PartCatalogue.byId(pendingPartId)
+                        val allyTargets =
+                            pendingKind == "ITEM" &&
+                                pendingItemKind in listOf(
+                                    "POTION", "APPLE",
+                                    "POWER") ||
+                            pendingKind == "SKILL" &&
+                                part?.skill?.scope ==
+                                    SkillScope.ALLY ||
+                            pendingKind == "SYNERGY" &&
+                                SynergyCatalogue
+                                    .byId(pendingSynergyId)
+                                    ?.skill?.scope ==
+                                    SkillScope.ALLY
+                        Text(awaiting.name + "の対象を選ぶ" +
+                            if (pendingKind == "STRIP")
+                                "（部位バッジをタップ）"
+                            else "（敵か部位バッジをタップ）",
+                            color = DText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp, lineHeight = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        val targets = if (allyTargets)
+                            battle.ownActors
+                        else battle.enemyActors
+                            .filter { it.alive }
+                        Row(Modifier.fillMaxWidth()
+                            .height(46.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(4.dp)) {
+                            for (target in targets) {
+                                Button(
+                                    onClick = {
+                                        chooseOnTarget(target)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    shape =
+                                        RoundedCornerShape(6.dp),
+                                    contentPadding =
+                                        PaddingValues(
+                                            horizontal = 2.dp,
+                                            vertical = 0.dp),
+                                    colors = ButtonDefaults
+                                        .buttonColors(
+                                            containerColor = DRed,
+                                            contentColor =
+                                                Color.White)
+                                ) {
+                                    Column(
+                                        horizontalAlignment =
+                                            Alignment
+                                                .CenterHorizontally) {
+                                        Text(target.name,
+                                            fontSize = 12.sp,
+                                            lineHeight = 14.sp,
+                                            maxLines = 1,
+                                            overflow =
+                                                TextOverflow
+                                                    .Ellipsis)
+                                        val element =
+                                            pendingElement()
+                                        if (element != null &&
+                                                target.side ==
+                                                    "ENEMY") {
+                                            Text(Phase4BattleRules
+                                                .reactionPreview(
+                                                    element,
+                                                    target.element),
+                                                color = Color(
+                                                    0xFF8FE3FF),
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                maxLines = 1,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis)
+                                        }
+                                    }
+                                }
                             }
                         }
+                        CompactButton("戻る",
+                            Modifier.width(96.dp).height(30.dp)) {
+                            pendingKind = null
+                            pendingPartId = ""
+                            pendingItemKind = ""
+                            pendingSynergyId = ""
+                            breakPartId = ""
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
-                }
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = {
-                    pendingKind = null
-                    pendingPartId = ""
-                    pendingItemKind = ""
-                    pendingSynergyId = ""
-                    breakPartId = ""
-                }, shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF262626),
-                        contentColor = Color.White)) {
-                    Text("戻る")
-                }
-            } else if (itemMode) {
-                Text(awaiting.name + "：アイテムを選ぶ", color = DText,
-                    fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                val kinds = state.bagItems.groupBy { it }
-                    .filterKeys { kind ->
-                        kind != DungeonRules.STONE_KIND &&
-                            kind != "TORCH" &&
-                            kind != DungeonRules.EGG_KIND &&
-                            kind != DungeonRules.VAULT_KEY_KIND
-                    }
-                if (kinds.isEmpty()) Text("使えるアイテムがない",
-                    color = DMuted)
-                for ((kind, list) in kinds) {
-                    Button(
-                        onClick = {
-                            val stoneId =
-                                DungeonRules.stoneIdOf(kind)
-                            val stone = stoneId?.let { id ->
-                                state.namedStones.firstOrNull {
-                                    it.id == id
+                    itemMode -> {
+                        Text(awaiting.name +
+                            "：アイテムを選ぶ",
+                            color = DText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp, lineHeight = 14.sp,
+                            maxLines = 1)
+                        val kinds = state.bagItems
+                            .groupBy { it }
+                            .filterKeys { kind ->
+                                kind !=
+                                    DungeonRules.STONE_KIND &&
+                                kind != "TORCH" &&
+                                kind !=
+                                    DungeonRules.EGG_KIND &&
+                                kind != DungeonRules
+                                    .VAULT_KEY_KIND
+                            }
+                        if (kinds.isEmpty()) {
+                            Text("使えるアイテムがない",
+                                color = DMuted,
+                                fontSize = 11.sp)
+                        }
+                        // Bag cap is 12, so a 3-column grid
+                        // needs at most 4 rows and always fits.
+                        for (row in kinds.entries
+                                .chunked(3)) {
+                            Row(Modifier.fillMaxWidth()
+                                .height(34.dp),
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(4.dp)) {
+                                for ((kind, list) in row) {
+                                    CompactButton(
+                                        "x" + list.size + " " +
+                                            DungeonRules
+                                                .bagLabel(
+                                                    state, kind),
+                                        Modifier.weight(1f)
+                                            .fillMaxHeight(),
+                                        fontSize = 11) {
+                                        val stoneId =
+                                            DungeonRules
+                                                .stoneIdOf(kind)
+                                        val stone = stoneId
+                                            ?.let { id ->
+                                                state.namedStones
+                                                    .firstOrNull {
+                                                        it.id == id
+                                                    }
+                                            }
+                                        when {
+                                            kind == "WARP" ||
+                                                kind ==
+                                                    DungeonRules
+                                                        .RETURN_KIND ->
+                                                choose(BattleCommand(
+                                                    "ITEM",
+                                                    itemKind = kind))
+                                            stone != null &&
+                                                NamingMagic
+                                                    .EFFECT_HEAL in
+                                                    stone.spell
+                                                        .effects &&
+                                                stone.spell.form !=
+                                                    NamingMagic
+                                                        .FORM_ORB ->
+                                                choose(BattleCommand(
+                                                    "ITEM",
+                                                    targetId =
+                                                        awaiting.id,
+                                                    itemKind = kind))
+                                            else -> {
+                                                pendingKind = "ITEM"
+                                                pendingItemKind =
+                                                    kind
+                                                itemMode = false
+                                            }
+                                        }
+                                    }
+                                }
+                                repeat(3 - row.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
-                            when {
-                                kind == "WARP" ||
-                                    kind == DungeonRules
-                                        .RETURN_KIND -> choose(
-                                    BattleCommand("ITEM",
-                                        itemKind = kind))
-                                stone != null &&
-                                    NamingMagic.EFFECT_HEAL in
-                                        stone.spell.effects &&
-                                    stone.spell.form !=
-                                        NamingMagic.FORM_ORB ->
-                                    choose(BattleCommand("ITEM",
-                                        targetId = awaiting.id,
-                                        itemKind = kind))
-                                else -> {
-                                    pendingKind = "ITEM"
-                                    pendingItemKind = kind
-                                    itemMode = false
-                                }
+                        }
+                        CompactButton("戻る",
+                            Modifier.width(96.dp).height(30.dp)) {
+                            itemMode = false
+                        }
+                        Spacer(Modifier.weight(1f))
+                    }
+                    else -> {
+                        val body = state.ownBodies
+                            .firstOrNull {
+                                it.id == awaiting.bodyId
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF262626),
-                            contentColor = Color.White)
-                    ) {
-                        Text(DungeonRules.bagLabel(state, kind) +
-                            " x" + list.size)
-                    }
-                }
-                Button(onClick = { itemMode = false },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF262626),
-                        contentColor = Color.White)) {
-                    Text("戻る")
-                }
-            } else {
-                val body = state.ownBodies.firstOrNull {
-                    it.id == awaiting.bodyId
-                }
-                Text(awaiting.name + "のコマンド（AP" +
-                    awaiting.ap + "）", color = DText,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { pendingKind = "ATTACK" },
-                        modifier = Modifier.weight(1f)
-                            .padding(horizontal = 3.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DRed,
-                            contentColor = Color.White)
-                    ) { Text("たたかう") }
-                    Button(
-                        onClick = { pendingKind = "STRIP" },
-                        enabled = awaiting.ap >=
-                            Phase4BattleRules.STRIP_AP_COST,
-                        modifier = Modifier.weight(1f)
-                            .padding(horizontal = 3.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF8A6D00),
-                            contentColor = Color.White)
-                    ) {
-                        Text("はぎとる AP" +
-                            Phase4BattleRules.STRIP_AP_COST)
-                    }
-                    Button(
-                        onClick = { itemMode = true },
-                        modifier = Modifier.weight(1f)
-                            .padding(horizontal = 3.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF262626),
-                            contentColor = Color.White)
-                    ) { Text("アイテム") }
-                    if (!battle.boss) {
-                        Button(
-                            onClick = {
+                        Row(Modifier.fillMaxWidth()
+                            .height(34.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(4.dp)) {
+                            CompactButton("たたかう",
+                                Modifier.weight(1f)
+                                    .fillMaxHeight(),
+                                color = DRed) {
+                                pendingKind = "ATTACK"
+                            }
+                            CompactButton(
+                                "はぎとる AP" +
+                                    Phase4BattleRules
+                                        .STRIP_AP_COST,
+                                Modifier.weight(1f)
+                                    .fillMaxHeight(),
+                                enabled = awaiting.ap >=
+                                    Phase4BattleRules
+                                        .STRIP_AP_COST,
+                                color = Color(0xFF8A6D00),
+                                fontSize = 11) {
+                                pendingKind = "STRIP"
+                            }
+                            CompactButton("アイテム",
+                                Modifier.weight(1f)
+                                    .fillMaxHeight()) {
+                                itemMode = true
+                            }
+                            CompactButton(
+                                if (battle.boss) "逃げ不可"
+                                else "にげる",
+                                Modifier.weight(1f)
+                                    .fillMaxHeight(),
+                                enabled = !battle.boss) {
                                 choose(BattleCommand("FLEE"))
-                            },
-                            modifier = Modifier.weight(1f)
-                                .padding(horizontal = 3.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF262626),
-                                contentColor = Color.White)
-                        ) { Text("にげる") }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                if (body != null) {
-                    for (part in body.activeParts) {
-                        val cost = Phase4BattleRules.skillCost(
-                            part.skill, false)
-                        Button(
-                            onClick = {
-                                when (part.skill.scope) {
-                                    SkillScope.ENEMY,
-                                    SkillScope.ALLY -> {
-                                        pendingKind = "SKILL"
-                                        pendingPartId = part.id
-                                    }
-                                    else -> choose(BattleCommand(
-                                        "SKILL",
-                                        targetId = awaiting.id,
-                                        partId = part.id))
-                                }
-                            },
-                            enabled = awaiting.ap >= cost,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF1C1C1C),
-                                contentColor = Color.White)
-                        ) {
-                            Text("[" + part.slot.icon + "] " +
-                                part.skill.name + "（" + part.name +
-                                "・" + part.element + "・威力" +
-                                Phase4BattleRules
-                                    .skillPowerScore(part.skill) +
-                                "・AP" + cost + "・熟練Lv" +
-                                OwnMonsterRules.proficiencyLevel(
-                                    OwnMonsterRules.proficiencyUses(
-                                        body, part.id)) + "）")
+                            }
                         }
-                    }
-                    for (part in body.passiveParts) {
-                        Text("[受動] " + part.name + ": " +
-                            Phase4BattleRules
-                                .passiveEffectFor(part)
-                                .descriptionJa,
-                            color = DMuted,
-                            style = MaterialTheme.typography
-                                .labelSmall)
-                    }
-                    for (synergy in
-                        SynergyCatalogue.unlocked(body)) {
-                        val cost = Phase4BattleRules.skillCost(
-                            synergy.skill, true)
-                        Button(
-                            onClick = {
-                                when (synergy.skill.scope) {
-                                    SkillScope.ENEMY,
-                                    SkillScope.ALLY -> {
-                                        pendingKind = "SYNERGY"
-                                        pendingSynergyId = synergy.id
+                        if (body != null) {
+                            // Skills and synergies share one
+                            // 2-column chip grid: at most
+                            // 6 active parts + synergies,
+                            // five 29dp rows worst case.
+                            val chips = mutableListOf<
+                                @Composable (Modifier) -> Unit>()
+                            for (part in body.activeParts) {
+                                val cost = Phase4BattleRules
+                                    .skillCost(part.skill, false)
+                                chips += { modifier ->
+                                    Button(
+                                        onClick = {
+                                            when (part.skill
+                                                    .scope) {
+                                                SkillScope.ENEMY,
+                                                SkillScope.ALLY -> {
+                                                    pendingKind =
+                                                        "SKILL"
+                                                    pendingPartId =
+                                                        part.id
+                                                }
+                                                else -> choose(
+                                                    BattleCommand(
+                                                        "SKILL",
+                                                        targetId =
+                                                            awaiting.id,
+                                                        partId =
+                                                            part.id))
+                                            }
+                                        },
+                                        enabled =
+                                            awaiting.ap >= cost,
+                                        modifier = modifier,
+                                        shape =
+                                            RoundedCornerShape(
+                                                6.dp),
+                                        contentPadding =
+                                            PaddingValues(
+                                                horizontal = 3.dp,
+                                                vertical = 0.dp),
+                                        colors = ButtonDefaults
+                                            .buttonColors(
+                                                containerColor =
+                                                    Color(0xFF1C1C1C),
+                                                contentColor =
+                                                    Color.White,
+                                                disabledContainerColor =
+                                                    Color(
+                                                        0xFF141414),
+                                                disabledContentColor =
+                                                    Color(
+                                                        0xFF666666))
+                                    ) {
+                                        Column(
+                                            horizontalAlignment =
+                                                Alignment
+                                                    .CenterHorizontally) {
+                                            Text("[" +
+                                                part.slot.icon +
+                                                "]" +
+                                                part.skill.name,
+                                                fontSize = 12.sp,
+                                                lineHeight = 14.sp,
+                                                maxLines = 1,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis)
+                                            Text(part.name + "・" +
+                                                part.element +
+                                                " 威力" +
+                                                Phase4BattleRules
+                                                    .skillPowerScore(
+                                                        part.skill) +
+                                                " AP" + cost +
+                                                " 熟Lv" +
+                                                OwnMonsterRules
+                                                    .proficiencyLevel(
+                                                        OwnMonsterRules
+                                                            .proficiencyUses(
+                                                                body,
+                                                                part.id)),
+                                                color = Color(
+                                                    0xFFBDBDBD),
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                maxLines = 1,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis)
+                                        }
                                     }
-                                    else -> choose(BattleCommand(
-                                        "SYNERGY",
-                                        targetId = awaiting.id,
-                                        synergyId = synergy.id))
                                 }
-                            },
-                            enabled = awaiting.ap >= cost,
-                            modifier = Modifier.fillMaxWidth()
-                                .padding(vertical = 3.dp),
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF8A6D00),
-                                contentColor = Color.White)
-                        ) {
-                            Text("シナジー「" + synergy.name + "」" +
-                                "（" + synergy.element + "・" +
-                                synergy.skill.name + "・威力" +
-                                Phase4BattleRules.skillPowerScore(
-                                    synergy.skill) +
-                                "・AP" + cost + "）")
+                            }
+                            for (synergy in SynergyCatalogue
+                                    .unlocked(body)) {
+                                val cost = Phase4BattleRules
+                                    .skillCost(
+                                        synergy.skill, true)
+                                chips += { modifier ->
+                                    Button(
+                                        onClick = {
+                                            when (synergy.skill
+                                                    .scope) {
+                                                SkillScope.ENEMY,
+                                                SkillScope.ALLY -> {
+                                                    pendingKind =
+                                                        "SYNERGY"
+                                                    pendingSynergyId =
+                                                        synergy.id
+                                                }
+                                                else -> choose(
+                                                    BattleCommand(
+                                                        "SYNERGY",
+                                                        targetId =
+                                                            awaiting.id,
+                                                        synergyId =
+                                                            synergy.id))
+                                            }
+                                        },
+                                        enabled =
+                                            awaiting.ap >= cost,
+                                        modifier = modifier,
+                                        shape =
+                                            RoundedCornerShape(
+                                                6.dp),
+                                        contentPadding =
+                                            PaddingValues(
+                                                horizontal = 3.dp,
+                                                vertical = 0.dp),
+                                        colors = ButtonDefaults
+                                            .buttonColors(
+                                                containerColor =
+                                                    Color(0xFF8A6D00),
+                                                contentColor =
+                                                    Color.White,
+                                                disabledContainerColor =
+                                                    Color(
+                                                        0xFF141414),
+                                                disabledContentColor =
+                                                    Color(
+                                                        0xFF666666))
+                                    ) {
+                                        Column(
+                                            horizontalAlignment =
+                                                Alignment
+                                                    .CenterHorizontally) {
+                                            Text("シナジー「" +
+                                                synergy.name + "」",
+                                                fontSize = 12.sp,
+                                                lineHeight = 14.sp,
+                                                maxLines = 1,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis)
+                                            Text(synergy.element +
+                                                "・" +
+                                                synergy.skill.name +
+                                                " 威力" +
+                                                Phase4BattleRules
+                                                    .skillPowerScore(
+                                                        synergy.skill) +
+                                                " AP" + cost,
+                                                color = Color(
+                                                    0xFFFFE082),
+                                                fontSize = 9.sp,
+                                                lineHeight = 11.sp,
+                                                maxLines = 1,
+                                                overflow =
+                                                    TextOverflow
+                                                        .Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                            for (row in chips.chunked(2)) {
+                                Row(Modifier.fillMaxWidth()
+                                    .height(29.dp),
+                                    horizontalArrangement =
+                                        Arrangement
+                                            .spacedBy(4.dp)) {
+                                    for (chip in row) {
+                                        chip(Modifier.weight(1f)
+                                            .fillMaxHeight())
+                                    }
+                                    if (row.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            if (body.passiveParts.isNotEmpty()) {
+                                Text(body.passiveParts
+                                    .joinToString(" ") { part ->
+                                        "[受動]" + part.name +
+                                            ":" +
+                                            Phase4BattleRules
+                                                .passiveEffectFor(
+                                                    part)
+                                                .descriptionJa
+                                    },
+                                    color = DMuted,
+                                    fontSize = 9.sp,
+                                    lineHeight = 11.sp,
+                                    maxLines = 1,
+                                    overflow =
+                                        TextOverflow.Ellipsis)
+                            }
+                            if (body.graftedParts.isEmpty()) {
+                                Text(
+                                    "まだパーツがない。" +
+                                        "敵を倒して集めよう。",
+                                    color = DMuted,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 1)
+                            }
                         }
-                    }
-                    if (body.graftedParts.isEmpty()) {
-                        Text("まだパーツがない。敵を倒して集めよう。",
-                            color = DMuted,
-                            style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
         }
     }
 }
+
 
 @Composable
 private fun BagPanel(
