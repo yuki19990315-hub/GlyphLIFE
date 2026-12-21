@@ -18,7 +18,15 @@ object RedesignSaveCodec {
         val eggs: Int,
         val hallOfFameBodies: List<OwnMonster> = emptyList(),
         val heldPartSources: Map<String, String> = emptyMap(),
-        val sourceBattleCounts: Map<String, Int> = emptyMap()
+        val sourceBattleCounts: Map<String, Int> = emptyMap(),
+        val heldPartInstances: List<PartInstance> = emptyList(),
+        val enemySourceHash: String = "",
+        val enemySourceKind: String = "",
+        val enemySourceSinceDay: Long = 0L,
+        val enemySourceRandom: Boolean = false,
+        val huntQuests: List<HuntQuest> = emptyList(),
+        val questSeq: Int = 0,
+        val eggStepProgress: Int = 0
     )
 
     private fun bodyJson(body: OwnMonster): JSONObject = JSONObject()
@@ -37,6 +45,13 @@ object RedesignSaveCodec {
         .put("proficiency", JSONObject().apply {
             body.proficiency.forEach { (id, uses) -> put(id, uses) }
         })
+        .put("slotAffixes", JSONObject().apply {
+            body.slotAffixes.forEach { (slot, affixId) ->
+                put(slot.name, affixId)
+            }
+        })
+        .put("evolved", body.evolved)
+        .put("evolutionName", body.evolutionName)
         .put("history", JSONArray().apply {
             body.history.takeLast(100).forEach { event ->
                 put(JSONObject()
@@ -75,6 +90,35 @@ object RedesignSaveCodec {
                     put(key, count)
                 }
             })
+            .put("heldPartInstances", JSONArray().apply {
+                ready.heldPartInstances.take(500).forEach { inst ->
+                    put(JSONObject()
+                        .put("id", inst.id)
+                        .put("partId", inst.partId)
+                        .put("affixId", inst.affixId)
+                        .put("source", inst.source))
+                }
+            })
+            .put("enemySourceHash", ready.enemySourceHash)
+            .put("enemySourceKind", ready.enemySourceKind)
+            .put("enemySourceSinceDay", ready.enemySourceSinceDay)
+            .put("enemySourceRandom", ready.enemySourceRandom)
+            .put("huntQuests", JSONArray().apply {
+                ready.huntQuests.take(HuntQuestRules.BOARD_SIZE)
+                    .forEach { q ->
+                        put(JSONObject()
+                            .put("id", q.id)
+                            .put("kind", q.kind)
+                            .put("target", q.target)
+                            .put("goal", q.goal)
+                            .put("progress", q.progress)
+                            .put("rewardKind", q.rewardKind)
+                            .put("rewardAmount", q.rewardAmount)
+                            .put("rewardPartId", q.rewardPartId))
+                    }
+            })
+            .put("questSeq", ready.questSeq)
+            .put("eggStepProgress", ready.eggStepProgress)
     }
 
     private fun bodiesFrom(array: JSONArray?): List<OwnMonster> =
@@ -116,6 +160,17 @@ object RedesignSaveCodec {
                                 }.getOrNull()
                             }.takeLast(100)
                         } ?: emptyList()
+                        val affixObj = o.optJSONObject("slotAffixes")
+                        val slotAffixes = BodySlot.entries
+                            .mapNotNull { slot ->
+                                val affixId = affixObj
+                                    ?.optString(slot.name, "") ?: ""
+                                if (slots.containsKey(slot) &&
+                                    AffixCatalogue.byId(affixId)
+                                        != null)
+                                    slot to affixId
+                                else null
+                            }.toMap()
                         OwnMonster(
                             id = id.take(80),
                             name = o.optString("name", "")
@@ -135,7 +190,11 @@ object RedesignSaveCodec {
                                 shiny = apt?.optBoolean(
                                     "shiny", false) ?: false),
                             proficiency = proficiency,
-                            history = history
+                            history = history,
+                            slotAffixes = slotAffixes,
+                            evolved = o.optBoolean("evolved", false),
+                            evolutionName = o.optString(
+                                "evolutionName", "").take(40)
                         )
                     }
                 }.getOrNull()
@@ -182,6 +241,53 @@ object RedesignSaveCodec {
                     }
                     .filterValues { it > 0 }
             } ?: emptyMap()
+        val instances = obj.optJSONArray("heldPartInstances")
+            ?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    runCatching {
+                        val o = arr.getJSONObject(i)
+                        val partId = o.optString("partId", "")
+                        if (PartCatalogue.byId(partId) == null) null
+                        else PartInstance(
+                            id = o.optString("id", "")
+                                .ifBlank { "part-loaded-" + i }
+                                .take(80),
+                            partId = partId,
+                            affixId = o.optString("affixId", "")
+                                .takeIf {
+                                    AffixCatalogue.byId(it) != null
+                                } ?: "",
+                            source = o.optString("source", "")
+                                .take(120))
+                    }.getOrNull()
+                }.distinctBy { it.id }.take(500)
+            } ?: emptyList()
+        val quests = obj.optJSONArray("huntQuests")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                runCatching {
+                    val o = arr.getJSONObject(i)
+                    val kind = o.optString("kind", "")
+                    if (kind !in setOf("SPECIES", "BOSS", "BREAK"))
+                        null
+                    else HuntQuest(
+                        id = o.optString("id", "quest-" + i)
+                            .take(40),
+                        kind = kind,
+                        target = o.optString("target", "")
+                            .take(40),
+                        goal = o.optInt("goal", 1)
+                            .coerceIn(1, 999),
+                        progress = o.optInt("progress", 0)
+                            .coerceIn(0, 999),
+                        rewardKind = o.optString(
+                            "rewardKind", "GOLD").take(16),
+                        rewardAmount = o.optInt(
+                            "rewardAmount", 0).coerceIn(0, 999999),
+                        rewardPartId = o.optString(
+                            "rewardPartId", "").take(40))
+                }.getOrNull()
+            }.take(HuntQuestRules.BOARD_SIZE)
+        } ?: emptyList()
         return Fields(
             ownBodies = bodies,
             ownPartyIds = party,
@@ -189,7 +295,21 @@ object RedesignSaveCodec {
             eggs = obj.optInt("eggs", 0).coerceIn(0, 999),
             hallOfFameBodies = hall,
             heldPartSources = sources,
-            sourceBattleCounts = counts
+            sourceBattleCounts = counts,
+            heldPartInstances = instances,
+            enemySourceHash = obj.optString(
+                "enemySourceHash", "").take(64),
+            enemySourceKind = obj.optString(
+                "enemySourceKind", "").take(16),
+            enemySourceSinceDay = obj.optLong(
+                "enemySourceSinceDay", 0L),
+            enemySourceRandom = obj.optBoolean(
+                "enemySourceRandom", false),
+            huntQuests = quests,
+            questSeq = obj.optInt("questSeq", 0)
+                .coerceIn(0, 999999),
+            eggStepProgress = obj.optInt("eggStepProgress", 0)
+                .coerceIn(0, Phase2Rules.EGG_HATCH_STEPS)
         )
     }
 

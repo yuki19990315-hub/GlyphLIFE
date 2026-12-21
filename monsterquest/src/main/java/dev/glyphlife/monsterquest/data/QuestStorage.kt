@@ -203,6 +203,14 @@ class QuestStorage(context: Context) {
                 hallOfFameBodies = redesign.hallOfFameBodies,
                 heldPartSources = redesign.heldPartSources,
                 sourceBattleCounts = redesign.sourceBattleCounts,
+                heldPartInstances = redesign.heldPartInstances,
+                enemySourceHash = redesign.enemySourceHash,
+                enemySourceKind = redesign.enemySourceKind,
+                enemySourceSinceDay = redesign.enemySourceSinceDay,
+                enemySourceRandom = redesign.enemySourceRandom,
+                huntQuests = redesign.huntQuests,
+                questSeq = redesign.questSeq,
+                eggStepProgress = redesign.eggStepProgress,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),

@@ -159,6 +159,19 @@ data class QuestState(
     /** Battle wins per source key; Phase-2 place-lord hook
      *  (idea 6). Phase 1 keys are area placeholders. */
     val sourceBattleCounts: Map<String, Int> = emptyMap(),
+    /** Phase 2: held part instances (affixes live here).
+     *  [heldParts] counts are kept in sync for older UI. */
+    val heldPartInstances: List<PartInstance> = emptyList(),
+    /** Phase 2 enemy source: hash only, never raw SSID/BSSID. */
+    val enemySourceHash: String = "",
+    val enemySourceKind: String = "",
+    val enemySourceSinceDay: Long = 0L,
+    val enemySourceRandom: Boolean = false,
+    /** Phase 2 hunt-quest board. */
+    val huntQuests: List<HuntQuest> = emptyList(),
+    val questSeq: Int = 0,
+    /** Phase 2: dungeon steps walked toward hatching an egg. */
+    val eggStepProgress: Int = 0,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
