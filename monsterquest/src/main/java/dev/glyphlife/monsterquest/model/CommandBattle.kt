@@ -71,7 +71,17 @@ data class CommandBattle(
     /** Phase 2: place-lord battle (idea 6). */
     val lord: Boolean = false,
     /** Phase 2: enemy-source counter key for this battle. */
-    val sourceKey: String = ""
+    val sourceKey: String = "",
+    /** Phase 3 map battle kind: "" / CLAIM / DEFENSE / RARE.
+     *  Map battles start from the town map (tappable lord /
+     *  rare markers) and return to town when they end. */
+    val mapKind: String = "",
+    val territoryCellId: String = "",
+    /** WiFi base hash to register on a claim victory. */
+    val wifiBaseHash: String = "",
+    val rareSpawnId: String = "",
+    /** Ally stat bonus percent (own-territory battles). */
+    val allyBonusPercent: Int = 0
 ) {
     val ownActors: List<BattleActor>
         get() = actors.filter { it.side == "OWN" }
@@ -408,9 +418,10 @@ object CommandBattleRules {
     private fun makeEnemy(
         def: SpeciesDef, depth: Int, rng: Random,
         boss: Boolean = false, finalBoss: Boolean = false,
-        strengthPercent: Int = 100
+        strengthPercent: Int = 100, forceRare: Boolean = false
     ): WildMonster {
-        val rare = !boss && rng.nextInt(100) < DungeonRules.RARE_PERCENT
+        val rare = forceRare ||
+            (!boss && rng.nextInt(100) < DungeonRules.RARE_PERCENT)
         val hp = when {
             finalBoss -> DungeonRules.FINAL_BOSS_HP
             boss -> 90 + depth * 16 + def.hpMod
@@ -473,12 +484,43 @@ object CommandBattleRules {
         }
         val today = java.time.LocalDate.now().toEpochDay()
         val info = EnemySourceRules.info(state, today)
-        return (0 until count).map {
-            makeEnemy(
-                EnemySourceRules.pickSpecies(
-                    state, run.area, rng, today),
-                run.depth, rng,
-                strengthPercent = info.strengthPercent)
+        // Phase 3 time/weather: the favoured element's family
+        // shows up more, favoured enemies are stronger and
+        // opposed ones weaker, and a condition-limited rare
+        // can slip into the party under its conditions.
+        val favored = Phase3Rules.favoredElement(
+            state.weatherKind, state.conditionsHour)
+        val rarePool = Phase3Rules.conditionRarePool(
+            state.weatherKind, state.conditionsHour)
+        return (0 until count).map { index ->
+            if (index == 0 && rarePool.isNotEmpty() &&
+                rng.nextInt(100) < 6) {
+                val def = rarePool[rng.nextInt(rarePool.size)]
+                makeEnemy(def, run.depth + 2, rng,
+                    strengthPercent = info.strengthPercent *
+                        Phase3Rules.strengthPercentFor(
+                            def.element, state.weatherKind,
+                            state.conditionsHour) / 100,
+                    forceRare = true)
+            } else {
+                val def = if (favored.isNotBlank() &&
+                    rng.nextInt(100) < 30) {
+                    val same = SpeciesCatalog.pool(run.area)
+                        .filter { it.element == favored }
+                        .ifEmpty {
+                            SpeciesCatalog.all.filter {
+                                it.element == favored
+                            }
+                        }
+                    same[rng.nextInt(same.size)]
+                } else EnemySourceRules.pickSpecies(
+                    state, run.area, rng, today)
+                makeEnemy(def, run.depth, rng,
+                    strengthPercent = info.strengthPercent *
+                        Phase3Rules.strengthPercentFor(
+                            def.element, state.weatherKind,
+                            state.conditionsHour) / 100)
+            }
         }
     }
 
@@ -521,26 +563,152 @@ object CommandBattleRules {
             rng = rng, lord = true)
     }
 
+    // ---------------------------------------------------------- map battles
+
+    /** Foe depth for map battles, scaled to the player's
+     *  deepest dungeon progress so lords stay meaningful. */
+    private fun mapDepth(state: QuestState): Int =
+        (state.maxDepth / 2 + 3).coerceIn(3, 18)
+
+    private fun lordFoe(
+        def: SpeciesDef, depth: Int, rng: Random,
+        strengthPercent: Int = 100
+    ): WildMonster {
+        val base = makeEnemy(def, depth + 3, rng, boss = true,
+            strengthPercent = strengthPercent)
+        return base.copy(
+            maxHp = (base.maxHp * 1.6).toInt(),
+            attack = (base.attack * 1.3).toInt().coerceAtLeast(1))
+    }
+
+    /** Species for a cell's lord: the local family when the
+     *  source is deterministic, else the cell's element. */
+    private fun cellLordSpecies(
+        state: QuestState, cellId: String, rng: Random
+    ): SpeciesDef {
+        val today = java.time.LocalDate.now().toEpochDay()
+        if (EnemySourceRules.info(state, today).deterministic)
+            return EnemySourceRules.pickSpecies(
+                state, "cave", rng, today)
+        val element = Phase3Rules.cellElement(cellId)
+        val same = SpeciesCatalog.all
+            .filter { it.element == element }
+        return same[rng.nextInt(same.size)]
+    }
+
+    /**
+     * Claim battle from the map's lord marker （陣取り）:
+     * defeating the place lord claims the cell and registers
+     * the WiFi base when one is connected. Party starts at
+     * full HP (town healing spot).
+     */
+    fun startClaimBattle(
+        state: QuestState, cellId: String,
+        wifiBaseHash: String = "",
+        rng: Random = Random.Default
+    ): QuestState {
+        val ready = OwnMonsterRules.ensure(state)
+        if (ready.dungeonRun.active ||
+            OwnMonsterRules.party(ready).isEmpty()) return ready
+        val def = cellLordSpecies(ready, cellId, rng)
+        val today = java.time.LocalDate.now().toEpochDay()
+        val foe = lordFoe(def, mapDepth(ready), rng,
+            strengthPercent = EnemySourceRules
+                .info(ready, today).strengthPercent *
+                Phase3Rules.strengthPercentFor(
+                    def.element, ready.weatherKind,
+                    ready.conditionsHour) / 100)
+        val staged = startExploration(ready, rng)
+        if (!staged.dungeonRun.active) return ready
+        return startBattle(staged, listOf(foe), boss = true,
+            rng = rng, lord = true, mapKind = "CLAIM",
+            territoryCellId = cellId, wifiBaseHash = wifiBaseHash)
+    }
+
+    /**
+     * Defense battle from the map's lord marker: losing (or
+     * ignoring past the grace period) loses the territory.
+     * Always started by the player's tap, never an ambush.
+     */
+    fun startDefenseBattle(
+        state: QuestState, cellId: String,
+        rng: Random = Random.Default
+    ): QuestState {
+        val ready = OwnMonsterRules.ensure(state)
+        val territory = Phase3Rules.territoryOf(ready, cellId)
+            ?: return ready
+        if (ready.dungeonRun.active ||
+            OwnMonsterRules.party(ready).isEmpty()) return ready
+        val def = SpeciesCatalog.all
+            .firstOrNull { it.name == territory.lordSpecies }
+            ?: cellLordSpecies(ready, cellId, rng)
+        val foe = lordFoe(def, mapDepth(ready) + 2, rng,
+            strengthPercent = Phase3Rules.strengthPercentFor(
+                def.element, ready.weatherKind,
+                ready.conditionsHour))
+        val staged = startExploration(ready, rng)
+        if (!staged.dungeonRun.active) return ready
+        return startBattle(staged, listOf(foe), boss = true,
+            rng = rng, lord = true, mapKind = "DEFENSE",
+            territoryCellId = cellId)
+    }
+
+    /**
+     * Rare-spawn battle from the map marker. Proximity is
+     * checked by the UI before this is called; the spawn is
+     * consumed on victory and kept (until expiry) otherwise.
+     */
+    fun startRareBattle(
+        state: QuestState, spawn: RareSpawn,
+        rng: Random = Random.Default
+    ): QuestState {
+        val ready = OwnMonsterRules.ensure(state)
+        if (ready.dungeonRun.active ||
+            OwnMonsterRules.party(ready).isEmpty()) return ready
+        val def = SpeciesCatalog.all
+            .firstOrNull { it.name == spawn.species }
+            ?: return ready
+        val foe = makeEnemy(def, mapDepth(ready) + 2, rng,
+            strengthPercent = Phase3Rules.strengthPercentFor(
+                def.element, ready.weatherKind,
+                ready.conditionsHour),
+            forceRare = true)
+        val staged = startExploration(ready, rng)
+        if (!staged.dungeonRun.active) return ready
+        return startBattle(staged, listOf(foe), boss = false,
+            rng = rng, mapKind = "RARE",
+            territoryCellId = Phase3Rules.cellId(
+                spawn.lat, spawn.lon),
+            rareSpawnId = spawn.id)
+    }
+
     fun startBattle(
         state: QuestState, foes: List<WildMonster>, boss: Boolean,
-        rng: Random = Random.Default, lord: Boolean = false
+        rng: Random = Random.Default, lord: Boolean = false,
+        mapKind: String = "", territoryCellId: String = "",
+        wifiBaseHash: String = "", rareSpawnId: String = ""
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
         val run = ready.dungeonRun
         if (!run.active || foes.isEmpty() ||
             OwnMonsterRules.party(ready).isEmpty()) return ready
         val hp = partyHp(ready)
+        val allyBonus = Phase3Rules.allyBonusPercent(
+            ready, territoryCellId)
         val own = OwnMonsterRules.party(ready).mapIndexed { i, body ->
             val stats = OwnMonsterRules.stats(body)
+            val maxHp = stats.maxHp * (100 + allyBonus) / 100
             BattleActor(
                 id = "own-" + body.id,
                 bodyId = body.id,
                 name = body.name,
                 species = body.baseSpecies,
                 element = stats.element,
-                hp = hp[body.id] ?: stats.maxHp,
-                maxHp = stats.maxHp,
-                attack = stats.attack,
+                hp = (hp[body.id] ?: stats.maxHp)
+                    .coerceAtMost(maxHp),
+                maxHp = maxHp,
+                attack = (stats.attack * (100 + allyBonus) / 100)
+                    .coerceAtLeast(1),
                 speed = stats.speed,
                 side = "OWN",
                 slotIndex = i
@@ -599,7 +767,12 @@ object CommandBattleRules {
             log = listOf(intro),
             lord = lord,
             sourceKey = EnemySourceRules.sourceKey(
-                ready, java.time.LocalDate.now().toEpochDay())
+                ready, java.time.LocalDate.now().toEpochDay()),
+            mapKind = mapKind,
+            territoryCellId = territoryCellId,
+            wifiBaseHash = wifiBaseHash,
+            rareSpawnId = rareSpawnId,
+            allyBonusPercent = allyBonus
         )
         val nextRun = syncParty(ready, run.copy(
             enemies = emptyList(),
@@ -1147,13 +1320,28 @@ object CommandBattleRules {
         return when (result) {
             "VICTORY" -> victory(next, battle0, actors, hp,
                 log, motions, fx, rng)
-            "DEFEAT" -> next.copy(dungeonRun = say(
-                syncParty(next, run.copy(
-                    active = false, battle = null,
-                    fx = fx, motions = motions), hp),
-                "全員倒れてしまった… 街に戻った"))
+            "DEFEAT" -> {
+                // Losing a defense battle loses the territory
+                // (user choice B). Other map battles just end.
+                val after = if (battle0.mapKind == "DEFENSE")
+                    Phase3Rules.loseTerritory(
+                        next, battle0.territoryCellId)
+                else next
+                after.copy(
+                    message = if (battle0.mapKind == "DEFENSE")
+                        "【マップ】防衛に失敗し、領地を失った…"
+                    else after.message,
+                    dungeonRun = say(
+                        syncParty(after, run.copy(
+                            active = false, battle = null,
+                            fx = fx, motions = motions), hp),
+                        "全員倒れてしまった… 街に戻った"))
+            }
             "FLED" -> next.copy(dungeonRun = say(
                 syncParty(next, run.copy(
+                    // Map battles return to town; a fled
+                    // defense stays due until its deadline.
+                    active = battle0.mapKind.isBlank(),
                     battle = null, encounterGrace = 5,
                     fx = fx, motions = motions), hp),
                 "バトルから離脱した"))
@@ -1318,6 +1506,8 @@ object CommandBattleRules {
             fx + FxEvent(DungeonRules.FX_SUPERNOVA, 1, 0) else fx
         val run = syncParty(next.copy(ownBodies = grownBodies),
             next.dungeonRun.copy(
+                // Map battles end back in town.
+                active = battle.mapKind.isBlank(),
                 battle = null,
                 enemies = emptyList(),
                 fields = emptyList(),
@@ -1359,6 +1549,43 @@ object CommandBattleRules {
         if (battle.lord) {
             next = next.copy(dungeonRun = say(next.dungeonRun,
                 "場所の主を倒した！ 素体の卵を手に入れた！"))
+        }
+        // Phase 3 map outcomes.
+        val nowHour = System.currentTimeMillis() / 3600000L
+        when (battle.mapKind) {
+            "CLAIM" -> {
+                val lord = enemies.firstOrNull { it.isBoss }
+                val center = Phase3Rules.cellCenter(
+                    battle.territoryCellId)
+                next = Phase3Rules.claimTerritory(
+                    next, battle.territoryCellId,
+                    center?.first ?: next.lastPlaceLat,
+                    center?.second ?: next.lastPlaceLon,
+                    lord?.element ?: "",
+                    lord?.species ?: "", today, nowHour)
+                if (battle.wifiBaseHash.isNotBlank()) {
+                    next = Phase3Rules.registerWifiBase(
+                        next, battle.wifiBaseHash,
+                        battle.territoryCellId,
+                        next.lastPlaceLat, next.lastPlaceLon,
+                        today)
+                }
+                next = next.copy(message =
+                    "【マップ】場所の主を倒して領地を手に入れた！")
+            }
+            "DEFENSE" -> {
+                next = Phase3Rules.defenseVictory(
+                    next, battle.territoryCellId, today)
+                next = next.copy(message =
+                    "【マップ】防衛成功！ 領地を守り切った")
+            }
+            "RARE" -> {
+                next = next.copy(
+                    rareSpawns = next.rareSpawns
+                        .filter { it.id != battle.rareSpawnId },
+                    message =
+                        "【マップ】限定レアを倒した！")
+            }
         }
         return DungeonRules.checkAchievements(next)
     }
