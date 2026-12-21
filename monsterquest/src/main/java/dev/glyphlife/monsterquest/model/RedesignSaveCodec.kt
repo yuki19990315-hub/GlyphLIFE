@@ -35,7 +35,10 @@ object RedesignSaveCodec {
         val conditionsHour: Int = -1,
         val hasLastPlace: Boolean = false,
         val lastPlaceLat: Double = 0.0,
-        val lastPlaceLon: Double = 0.0
+        val lastPlaceLon: Double = 0.0,
+        val discoveredWeaknesses: Set<String> = emptySet(),
+        val battleSpeed: Int = 0,
+        val battleTactics: String = ""
     )
 
     private fun bodyJson(body: OwnMonster): JSONObject = JSONObject()
@@ -61,6 +64,11 @@ object RedesignSaveCodec {
         })
         .put("evolved", body.evolved)
         .put("evolutionName", body.evolutionName)
+        .put("slotModes", JSONObject().apply {
+            body.slotModes.forEach { (slot, mode) ->
+                put(slot.name, mode)
+            }
+        })
         .put("history", JSONArray().apply {
             body.history.takeLast(100).forEach { event ->
                 put(JSONObject()
@@ -169,6 +177,12 @@ object RedesignSaveCodec {
             .put("hasLastPlace", ready.hasLastPlace)
             .put("lastPlaceLat", ready.lastPlaceLat)
             .put("lastPlaceLon", ready.lastPlaceLon)
+            .put("discoveredWeaknesses", JSONArray().apply {
+                ready.discoveredWeaknesses.take(500)
+                    .forEach { put(it) }
+            })
+            .put("battleSpeed", ready.battleSpeed)
+            .put("battleTactics", ready.battleTactics)
     }
 
     private fun bodiesFrom(array: JSONArray?): List<OwnMonster> =
@@ -244,7 +258,16 @@ object RedesignSaveCodec {
                             slotAffixes = slotAffixes,
                             evolved = o.optBoolean("evolved", false),
                             evolutionName = o.optString(
-                                "evolutionName", "").take(40)
+                                "evolutionName", "").take(40),
+                            slotModes = BodySlot.entries
+                                .mapNotNull { slot ->
+                                    val mode = o.optJSONObject(
+                                        "slotModes")?.optString(
+                                        slot.name, "") ?: ""
+                                    if (slots.containsKey(slot) &&
+                                        mode == GraftMode.PASSIVE.name)
+                                        slot to mode else null
+                                }.toMap()
                         )
                     }
                 }.getOrNull()
@@ -445,7 +468,19 @@ object RedesignSaveCodec {
             lastPlaceLat = obj.optDouble("lastPlaceLat", 0.0)
                 .coerceIn(-90.0, 90.0),
             lastPlaceLon = obj.optDouble("lastPlaceLon", 0.0)
-                .coerceIn(-180.0, 180.0)
+                .coerceIn(-180.0, 180.0),
+            discoveredWeaknesses =
+                obj.optJSONArray("discoveredWeaknesses")
+                    ?.let { arr ->
+                        (0 until arr.length())
+                            .map { arr.optString(it, "").take(64) }
+                            .filter { it.contains("|") }
+                            .toSet()
+                    } ?: emptySet(),
+            battleSpeed = obj.optInt("battleSpeed", 0)
+                .coerceIn(0, 2),
+            battleTactics = obj.optString("battleTactics", "")
+                .take(16)
         )
     }
 

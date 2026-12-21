@@ -66,8 +66,23 @@ data class OwnMonster(
     val slotAffixes: Map<BodySlot, String> = emptyMap(),
     /** Phase 2: all six slots filled -> evolved form. */
     val evolved: Boolean = false,
-    val evolutionName: String = ""
+    val evolutionName: String = "",
+    /** Phase 4: graft mode per slot ("ACTIVE"/"PASSIVE");
+     *  absence means ACTIVE, so old saves load unchanged.
+     *  Chosen at graft time and permanent like the graft. */
+    val slotModes: Map<BodySlot, String> = emptyMap()
 ) {
+    fun modeAt(slot: BodySlot): GraftMode =
+        if (slotModes[slot] == GraftMode.PASSIVE.name)
+            GraftMode.PASSIVE else GraftMode.ACTIVE
+    val activeParts: List<PartDef>
+        get() = BodySlot.entries
+            .filter { modeAt(it) == GraftMode.ACTIVE }
+            .mapNotNull(::partAt)
+    val passiveParts: List<PartDef>
+        get() = BodySlot.entries
+            .filter { modeAt(it) == GraftMode.PASSIVE }
+            .mapNotNull(::partAt)
     fun partAt(slot: BodySlot): PartDef? =
         slots[slot]?.let(PartCatalogue::byId)
 
@@ -415,6 +430,10 @@ object OwnMonsterRules {
                     body.slots.containsKey(slot) &&
                         AffixCatalogue.byId(affixId) != null
                 },
+                slotModes = body.slotModes.filter { (slot, mode) ->
+                    body.slots.containsKey(slot) &&
+                        mode == GraftMode.PASSIVE.name
+                },
                 history = body.history.takeLast(100)
             )
         }
@@ -534,7 +553,10 @@ object OwnMonsterRules {
                 parts.sumOf { it.speedMod } +
                 affixes.sumOf { it.speedMod } + evoSpeed)
                 .coerceAtLeast(1),
-            element = def.element
+            // Phase 4: shiny bodies shift element one step
+            // (bootleg-style), changing their weakness profile.
+            element = Phase4BattleRules.shiftedElement(
+                def.element, body.aptitude.shiny)
         )
     }
 
@@ -576,7 +598,8 @@ object OwnMonsterRules {
      *  with it). Same permanence rule as [graft]. */
     fun graftInstance(
         state: QuestState, bodyId: String, instanceId: String,
-        date: String = today()
+        date: String = today(),
+        mode: GraftMode = GraftMode.ACTIVE
     ): QuestState {
         val ready = ensure(state)
         val instance = ready.heldPartInstances
@@ -593,13 +616,17 @@ object OwnMonsterRules {
         } ?: ""
         val graftedBody = body.copy(
             slots = body.slots + (part.slot to part.id),
+            slotModes = if (mode == GraftMode.PASSIVE)
+                body.slotModes + (part.slot to mode.name)
+            else body.slotModes,
             slotAffixes = if (instance.affixId.isBlank())
                 body.slotAffixes
             else body.slotAffixes + (part.slot to instance.affixId),
             history = body.history + BodyHistoryEvent(
                 "GRAFT", date,
                 part.slot.label + "に「" + instance.displayName +
-                    "」を継ぎ足した" + affixLabel +
+                    "」を" + mode.labelJa + "で継ぎ足した" +
+                    affixLabel +
                     "（" + source + "）",
                 "町"))
         val finalBody = if (isComplete(graftedBody) &&

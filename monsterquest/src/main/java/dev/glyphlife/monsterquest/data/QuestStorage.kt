@@ -220,6 +220,10 @@ class QuestStorage(context: Context) {
                 hasLastPlace = redesign.hasLastPlace,
                 lastPlaceLat = redesign.lastPlaceLat,
                 lastPlaceLon = redesign.lastPlaceLon,
+                discoveredWeaknesses =
+                    redesign.discoveredWeaknesses,
+                battleSpeed = redesign.battleSpeed,
+                battleTactics = redesign.battleTactics,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),

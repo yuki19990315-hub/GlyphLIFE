@@ -79,12 +79,13 @@ object AffixCatalogue {
     fun byId(id: String): AffixDef? = byIdMap[id]
 
     /** Drop-time affix roll. Rarer parts roll affixes more. */
-    fun roll(rarity: Int, rng: Random): String {
-        val chance = when (rarity) {
+    fun roll(rarity: Int, rng: Random,
+        bonusPercent: Int = 0): String {
+        val chance = (when (rarity) {
             3 -> 60
             2 -> 45
             else -> 30
-        }
+        } + bonusPercent).coerceAtMost(95)
         if (rng.nextInt(100) >= chance) return ""
         return all[rng.nextInt(all.size)].id
     }
