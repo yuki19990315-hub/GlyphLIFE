@@ -350,6 +350,35 @@ object OwnMonsterRules {
     const val PARTY_MAX = 3
     const val EGG_PRICE = 300
 
+    /** Default personal names for blank base bodies. These are
+     *  deliberately not species names: baseSpecies is an
+     *  internal stat/art identity, never the body's own name. */
+    private val DEFAULT_BODY_NAMES = listOf(
+        "モコ", "ポコ", "チビ", "コロ",
+        "ピコ", "ムク", "テト", "ルル")
+
+    fun isSpeciesDefaultName(name: String, species: String):
+        Boolean {
+        val clean = name.trim()
+        return clean.isBlank() || clean == species ||
+            clean.matches(Regex(
+                Regex.escape(species) + "[0-9]+"))
+    }
+
+    fun defaultBodyName(usedNames: Collection<String>): String {
+        val used = usedNames.map { it.trim() }.toSet()
+        DEFAULT_BODY_NAMES.firstOrNull { it !in used }
+            ?.let { return it }
+        var suffix = 2
+        while (true) {
+            for (base in DEFAULT_BODY_NAMES) {
+                val candidate = base + suffix
+                if (candidate !in used) return candidate
+            }
+            suffix++
+        }
+    }
+
     fun today(): String = LocalDate.now().toString()
 
     /** Rolls individual aptitude. A hall-of-fame parent passes
@@ -388,7 +417,9 @@ object OwnMonsterRules {
         }.element
         return OwnMonster(
             id = STARTER_ID,
-            name = name.ifBlank { "モコ" }.take(16),
+            name = if (isSpeciesDefaultName(name, species))
+                defaultBodyName(emptyList())
+            else name.trim().take(16),
             baseSpecies = species,
             aptitude = Aptitude("BALANCED", element, false),
             history = listOf(BodyHistoryEvent(
@@ -400,6 +431,17 @@ object OwnMonsterRules {
      *  no bodies at all. Legacy captures/party data are left in
      *  place but no longer drive the playable loop. */
     fun ensure(state: QuestState): QuestState {
+        // Reserve real personal names first so a migrated
+        // default never collides with a later custom name.
+        val usedNames = (state.hallOfFameBodies +
+            state.ownBodies).mapNotNull { body ->
+            val species = body.baseSpecies.takeIf { name ->
+                SpeciesCatalog.all.any { it.name == name }
+            } ?: "スライム"
+            body.name.trim().take(16).takeUnless {
+                isSpeciesDefaultName(it, species)
+            }
+        }.toMutableSet()
         fun clean(body: OwnMonster): OwnMonster {
             val species = body.baseSpecies.takeIf { name ->
                 SpeciesCatalog.all.any { it.name == name }
@@ -407,8 +449,13 @@ object OwnMonsterRules {
             val element = SpeciesCatalog.all.first {
                 it.name == species
             }.element
-            return body.copy(
-                name = body.name.ifBlank { species }.take(16),
+            val personalName = if (isSpeciesDefaultName(
+                    body.name, species))
+                defaultBodyName(usedNames)
+            else body.name.trim().take(16)
+            usedNames += personalName
+            val cleaned = body.copy(
+                name = personalName,
                 baseSpecies = species,
                 level = body.level.coerceIn(1, GrowthRules.LEVEL_CAP),
                 xp = body.xp.coerceAtLeast(0),
@@ -436,6 +483,10 @@ object OwnMonsterRules {
                 },
                 history = body.history.takeLast(100)
             )
+            return if (cleaned.evolved) cleaned.copy(
+                evolutionName =
+                    Phase2Rules.evolutionName(cleaned))
+            else cleaned
         }
         val hall = state.hallOfFameBodies
             .filter { it.id.isNotBlank() }
@@ -697,20 +748,18 @@ object OwnMonsterRules {
         val ready = ensure(state)
         if (ready.eggs <= 0) return ready
         val def = SpeciesCatalog.random(rng)
-        val sameSpecies = ready.ownBodies.count {
-            it.baseSpecies == def.name
-        }
         val parent = ready.hallOfFameBodies.lastOrNull()
         val aptitude = rollAptitude(rng, def.element, parent)
         val body = OwnMonster(
             id = "own-" + UUID.randomUUID().toString(),
-            name = if (sameSpecies == 0) def.name
-                else def.name + (sameSpecies + 1),
+            name = defaultBodyName(
+                (ready.ownBodies +
+                    ready.hallOfFameBodies).map { it.name }),
             baseSpecies = def.name,
             aptitude = aptitude,
             history = listOf(BodyHistoryEvent(
                 "HATCH", date,
-                def.name + "の素体として孵化した" +
+                "素体として孵化した" +
                     if (parent != null)
                         "（殿堂入り「" + parent.name +
                             "」の素質を継承）"
@@ -877,7 +926,10 @@ object BuildShare {
             }
         }
         return SharedBuild(
-            name = fields[0].ifBlank { species }.take(16),
+            name = if (OwnMonsterRules.isSpeciesDefaultName(
+                    fields[0], species))
+                OwnMonsterRules.defaultBodyName(emptyList())
+            else fields[0].trim().take(16),
             baseSpecies = species,
             aptitude = Aptitude(fields[2], fields[3],
                 fields[4] == "1"),
