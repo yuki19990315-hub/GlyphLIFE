@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.ContentScale
 import dev.glyphlife.monsterquest.data.MonsterArtworkStore
 import dev.glyphlife.monsterquest.model.WildMonster
 import dev.glyphlife.monsterquest.pixel.DotomataArt
+import dev.glyphlife.monsterquest.pixel.EnemyArt
 import dev.glyphlife.monsterquest.pixel.GbaMonsterArtStandard
 import dev.glyphlife.monsterquest.pixel.MonsterDesign
 import dev.glyphlife.monsterquest.pixel.PixelAssetPipeline
@@ -48,7 +49,8 @@ fun MonsterStaticSprite(
     var frameIdx by remember(monster.species) { mutableStateOf(0) }
     LaunchedEffect(animated, monster.species) {
         if (animated) {
-            val n = DotomataArt.frameCount(monster.species, "idle")
+            val n = maxOf(EnemyArt.frameCount(monster.species, "idle"),
+                DotomataArt.frameCount(monster.species, "idle"))
             if (n > 1) while (true) {
                 delay(250)
                 frameIdx = (frameIdx + 1) % n

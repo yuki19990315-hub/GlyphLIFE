@@ -52,7 +52,7 @@ object HandArt {
         ART.containsKey(species.removePrefix("ボス")) ||
             ART64.containsKey(species.removePrefix("ボス")) ||
             GenArt.SPRITES.containsKey(species.removePrefix("ボス")) ||
-            DotomataArt.has(species)
+            EnemyArt.has(species) || DotomataArt.has(species)
 
     fun render(monster: WildMonster): PixelSprite =
         PixelSprite.fromArgb(64, 64, renderData(monster))
@@ -67,6 +67,8 @@ object HandArt {
         "アザラシ", "カメ", "サメ")
     /** Species drawn as a right-facing side profile. */
     private val PROFILE_R = setOf("ゾウ")
+    private val BOSS_ART = setOf("ゴーレムキング", "マンドラキング",
+        "クラーケン", "マグマキング", "深淵の王")
 
     /** One frame of a Dotomonga-method (dotomata) species, or null
      * when the species has no dotomata art. The art is stored
@@ -78,8 +80,13 @@ object HandArt {
         dir: SpriteDir, frame: Int,
         motion: String = "idle"): PixelSprite? {
         val name = monster.species.removePrefix("ボス")
-        if (!DotomataArt.has(name)) return null
-        val data = DotomataArt.pixels(name, motion, frame)
+        // New enemy art wins; DotomataArt stays as fallback.
+        val data = when {
+            EnemyArt.has(name) -> EnemyArt.pixels(name, motion, frame)
+            DotomataArt.has(name) ->
+                DotomataArt.pixels(name, motion, frame)
+            else -> return null
+        }
         if (dir != SpriteDir.RIGHT)
             return PixelSprite.fromArgb(64, 64, data)
         val out = IntArray(64 * 64)
@@ -92,8 +99,8 @@ object HandArt {
         dir: SpriteDir): PixelSprite {
         val data = renderData(monster)
         val name = monster.species.removePrefix("ボス")
-        if (DotomataArt.has(name)) {
-            // Dotomata art is a left-facing side view for every
+        if (EnemyArt.has(name) || DotomataArt.has(name)) {
+            // Authored art is used as-is for every
             // direction except RIGHT (mirrored); see above.
             if (dir != SpriteDir.RIGHT)
                 return PixelSprite.fromArgb(64, 64, data)
@@ -155,6 +162,12 @@ object HandArt {
     private fun renderData(monster: WildMonster): IntArray {
         val key = monster.species.removePrefix("ボス")
         val p = pal(monster.element)
+        if (EnemyArt.has(key)) {
+            val data = EnemyArt.pixels(key, "idle", 0)
+            // Named bosses already wear their crown in the art.
+            if (monster.isBoss && key !in BOSS_ART) addCrown(data)
+            return data
+        }
         if (DotomataArt.has(key)) {
             // Dotomonga-method art wins over GenArt for its species.
             val data = DotomataArt.pixels(key, "idle", 0).copyOf()
