@@ -75,8 +75,9 @@ private data class ActiveFx(
 private fun fxFrameMs(kind: String): Long =
     if (kind == DungeonRules.FX_LIGHTNING) 50L else 30L
 
-private fun fxDurationMs(kind: String): Long =
-    ParticleFx.frameCount(kind) * fxFrameMs(kind)
+private fun fxDurationMs(kind: String, speed: Int = 0): Long =
+    ParticleFx.frameCount(kind) * fxFrameMs(kind) /
+        if (speed == 1) 2 else 1
 
 /** A one-shot combat motion playing over a dungeon cell. */
 private data class ActiveMotion(
@@ -86,12 +87,14 @@ private data class ActiveMotion(
 
 /** One combat-motion frame every 100ms; the down pose is a
  *  single frame held long enough to read. */
-private fun motionFrameMs(): Long = 100L
+private fun motionFrameMs(speed: Int = 0): Long =
+    if (speed == 1) 50L else 100L
 
-private fun motionDurationMs(m: ActiveMotion): Long {
+private fun motionDurationMs(m: ActiveMotion, speed: Int = 0): Long {
     val frames = DotomataArt.frameCount(m.species, m.motion)
-    return maxOf(frames * motionFrameMs(),
-        if (m.motion == DungeonRules.MOTION_DOWN) 500L else 300L)
+    return maxOf(frames * motionFrameMs(speed),
+        if (m.motion == DungeonRules.MOTION_DOWN) 500L else 300L) /
+        if (speed == 1) 2 else 1
 }
 
 /** Main mode: mystery-dungeon field plus town shortcut panels. */
@@ -745,7 +748,16 @@ private fun HowToPanel() {
             "領地の得: 時間で収入が貯まる（受け取り式）、自分の領地では味方+10%、たまに卵、領地で休むと全回復",
             "防衛戦: 5日ごとに主が戻ってくる。地図かリストで自分でタップした時だけ始まる。負けるか、期限+3日を過ぎて放置すると領地を失う",
             "時間と天気: 夜は闇、雨は水、雷雨は雷みたいに有利な属性が変わり、その属性の敵が出やすく強くなる。夜限定・雨限定などのレアが地図に星で出ることがある（300m以内に近づいてタップ）",
-            "プライバシー: 座標と領地は端末内だけに保存。天気取得にだけ粗い座標（約1km単位）を送る。SSIDは保存も送信もしない。地図タイルと天気は通信が要り、オフラインではキャッシュ表示になる"
+            "プライバシー: 座標と領地は端末内だけに保存。天気取得にだけ粗い座標（約1km単位）を送る。SSIDは保存も送信もしない。地図タイルと天気は通信が要り、オフラインではキャッシュ表示になる",
+            "キメラ姿: 自モンスターは白い素体に継ぎ足したパーツがそのまま重なって見える。素体の色は孵化時の属性適性で決まり、色違いはさらに色相がずれる",
+            "AP: パーツスキルとシナジーはAPを消費する（はぎとるもAP2）。毎ラウンド+2、弱点を突くと+1。たたかうとアイテムはAP不要",
+            "属性反応: 属性の組み合わせで反応が起きる（水→火は消火で攻撃低下、火→水は蒸気で相手が回復、雷→水は感電など）。対象選択で起きる反応が予告表示され、バトル中の「相性表」で全表が見られる",
+            "敵の意図: 敵の頭上に次の行動（攻撃／スキル／大技溜めなど）が表示される。ボスの大技は1ラウンド前に予告され、溜めている間に着けているパーツを壊すと大技が止まる・弱まる",
+            "弱点連鎖: 弱点を突くと連鎖が伸び、APと次の味方のダメージが増える",
+            "はぎとる: そのラウンド無防備になる代わりに、狙った敵のパーツドロップ率が上がる。ドロップ率は敵と部位バッジに%表示される",
+            "さくせん: バトル画面でオート方針（がんがん／いのちだいじに／パーツねらい／弱点ねらい）を選ぶと、コマンド入力を任せられる。演出速度（等速／倍速／スキップ）も切り替えられる",
+            "色違い素体は属性が1つずれて（火→水→草→雷→光→闇→火）、ドロップパーツに接辞が付きやすくなる",
+            "継ぎ足し時の能動／受動: 能動はスキルがコマンドになる。受動はコマンドにならない代わりに常時効果（属性耐性・自動回復など）が付く。どちらも永久固定"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -867,9 +879,7 @@ private fun OwnMonsterPanel(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MonsterStaticSprite(OwnMonsterRules.wildFor(body),
-                    Modifier.size(52.dp), store, revision,
-                    animated = true)
+                ChimeraSprite(body, Modifier.size(64.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(body.name + "（" + body.baseSpecies + "） Lv" +
@@ -933,6 +943,10 @@ private fun OwnMonsterPanel(
             Text(selected.name + "の体", color = DText,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleSmall)
+            Box(Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center) {
+                ChimeraSprite(selected, Modifier.size(168.dp))
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = renameText,
@@ -965,7 +979,8 @@ private fun OwnMonsterPanel(
                     ?.let(AffixCatalogue::byId)
                 Text("[" + slot.icon + "] " + slot.label + ": " +
                     if (part == null) "空き"
-                    else (affix?.prefix ?: "") + part.name + " " +
+                    else (affix?.prefix ?: "") + part.name +
+                        "（" + selected.modeAt(slot).labelJa + "） " +
                         part.rarityLabel + "（" +
                         part.element + "・" + part.skill.name +
                         (affix?.let { "・接辞:" + it.desc } ?: "") +
@@ -1136,18 +1151,24 @@ private fun OwnMonsterPanel(
                 style = MaterialTheme.typography.bodySmall)
         }
         for (body in ready.hallOfFameBodies) {
-            Text("★ " + body.name + "（" + body.baseSpecies +
-                "） Lv" + body.level + " " +
-                body.aptitude.growthLabel + "・" +
-                body.aptitude.affinityElement + "適性" +
-                if (body.aptitude.shiny) "・色違い" else "",
-                color = Color(0xFFFFC107),
-                style = MaterialTheme.typography.bodyMedium)
-            Text(BodySlot.entries.joinToString(" ") { slot ->
-                "[" + slot.icon + ":" +
-                    (body.partAt(slot)?.name ?: "空き") + "]"
-            }, color = DMuted,
-                style = MaterialTheme.typography.labelSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ChimeraSprite(body, Modifier.size(72.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("★ " + body.name + "（" + body.baseSpecies +
+                        "） Lv" + body.level + " " +
+                        body.aptitude.growthLabel + "・" +
+                        body.aptitude.affinityElement + "適性" +
+                        if (body.aptitude.shiny) "・色違い" else "",
+                        color = Color(0xFFFFC107),
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(BodySlot.entries.joinToString(" ") { slot ->
+                        "[" + slot.icon + ":" +
+                            (body.partAt(slot)?.name ?: "空き") + "]"
+                    }, color = DMuted,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         Text("構成コードを見る", color = DText,
@@ -1178,6 +1199,10 @@ private fun OwnMonsterPanel(
                 style = MaterialTheme.typography.bodySmall)
         }
         importedBuild?.let { build ->
+            Box(Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center) {
+                ChimeraSprite(build, Modifier.size(144.dp))
+            }
             Text(build.name + "（" + build.baseSpecies + "） " +
                 build.aptitude.growthLabel + "・" +
                 build.aptitude.affinityElement + "適性" +
@@ -1216,19 +1241,32 @@ private fun OwnMonsterPanel(
                 text = {
                     Text(body.name + "の" + part.slot.label + "に「" +
                         instance.displayName + "」を継ぎ足します。" +
-                        "スキル「" + part.skill.name + "」" +
+                        "能動ならスキル「" + part.skill.name +
+                        "」がコマンドに、受動なら常時効果「" +
+                        Phase4BattleRules.passiveEffectFor(part)
+                            .descriptionJa + "」になります" +
                         (instance.affix?.let {
-                            "と接辞効果（" + it.desc + "）"
+                            "。接辞効果（" + it.desc + "）も付きます"
                         } ?: "") +
-                        "が使えるようになりますが、二度と外したり" +
-                        "付け替えたりできません。")
+                        "。二度と外したり付け替えたり、" +
+                        "能動と受動を変えたりできません。")
                 },
                 confirmButton = {
-                    Button(onClick = {
-                        onState(OwnMonsterRules.graftInstance(
-                            ready, bodyId, instanceId))
-                        pendingGraft = null
-                    }) { Text("継ぎ足す") }
+                    Row {
+                        Button(onClick = {
+                            onState(OwnMonsterRules.graftInstance(
+                                ready, bodyId, instanceId,
+                                mode = GraftMode.ACTIVE))
+                            pendingGraft = null
+                        }) { Text("能動で継ぎ足す") }
+                        Spacer(Modifier.width(6.dp))
+                        Button(onClick = {
+                            onState(OwnMonsterRules.graftInstance(
+                                ready, bodyId, instanceId,
+                                mode = GraftMode.PASSIVE))
+                            pendingGraft = null
+                        }) { Text("受動で継ぎ足す") }
+                    }
                 },
                 dismissButton = {
                     Button(onClick = { pendingGraft = null }) {
@@ -1421,7 +1459,7 @@ private fun DungeonField(
     var lastFx by remember { mutableStateOf<List<FxEvent>>(emptyList()) }
     if (run.fx !== lastFx) {
         lastFx = run.fx
-        if (run.fx.isNotEmpty()) {
+        if (run.fx.isNotEmpty() && state.battleSpeed != 2) {
             val now = System.currentTimeMillis()
             activeFx = activeFx + run.fx.map {
                 ActiveFx(it.kind, it.x, it.y, now)
@@ -1433,7 +1471,8 @@ private fun DungeonField(
         while (activeFx.isNotEmpty()) {
             fxNow = System.currentTimeMillis()
             activeFx = activeFx.filter {
-                fxNow - it.startMs < fxDurationMs(it.kind)
+                fxNow - it.startMs <
+                    fxDurationMs(it.kind, state.battleSpeed)
             }
             if (activeFx.isEmpty()) break
             delay(30)
@@ -1452,7 +1491,7 @@ private fun DungeonField(
     }
     if (run.motions !== lastMotions) {
         lastMotions = run.motions
-        if (run.motions.isNotEmpty()) {
+        if (run.motions.isNotEmpty() && state.battleSpeed != 2) {
             val now = System.currentTimeMillis()
             activeMotions = activeMotions + run.motions.map {
                 ActiveMotion(it.motion, it.x, it.y, it.species, now)
@@ -1464,7 +1503,8 @@ private fun DungeonField(
         while (activeMotions.isNotEmpty()) {
             motionNow = System.currentTimeMillis()
             activeMotions = activeMotions.filter {
-                motionNow - it.startMs < motionDurationMs(it)
+                motionNow - it.startMs <
+                    motionDurationMs(it, state.battleSpeed)
             }
             if (activeMotions.isEmpty()) break
             delay(50)
@@ -1475,11 +1515,13 @@ private fun DungeonField(
     // their idle view shows instead.
     fun motionAt(x: Int, y: Int): ActiveMotion? =
         activeMotions.lastOrNull { it.x == x && it.y == y &&
-            DotomataArt.frameCount(it.species, it.motion) > 0 }
+            (y == 10 ||
+                DotomataArt.frameCount(it.species, it.motion) > 0) }
     fun motionFrame(m: ActiveMotion): Int {
         val n = DotomataArt.frameCount(m.species, m.motion)
         if (n <= 0) return 0
-        return ((motionNow - m.startMs) / motionFrameMs())
+        return ((motionNow - m.startMs) /
+            motionFrameMs(state.battleSpeed))
             .toInt().coerceIn(0, n - 1)
     }
     val fxBitmaps = remember {
@@ -2081,7 +2123,15 @@ private fun BattlePanel(
     var pendingSynergyId by remember(awaiting?.id) {
         mutableStateOf("")
     }
-    var breakAim by remember(awaiting?.id) { mutableStateOf(false) }
+    var breakPartId by remember(awaiting?.id) { mutableStateOf("") }
+    var chartOpen by remember { mutableStateOf(false) }
+    val tactics = Tactics.entries.firstOrNull {
+        it.name == state.battleTactics
+    }
+    val dropBonus = OwnMonsterRules.party(state)
+        .flatMap { it.slotAffixes.values }
+        .mapNotNull(AffixCatalogue::byId)
+        .sumOf { it.dropBonusPercent }
 
     fun choose(command: BattleCommand) {
         val actor = awaiting ?: return
@@ -2089,14 +2139,50 @@ private fun BattlePanel(
         pendingPartId = ""
         pendingItemKind = ""
         pendingSynergyId = ""
-        breakAim = false
+        breakPartId = ""
         itemMode = false
         onState(CommandBattleRules.chooseCommand(
             state, actor.id, command))
     }
 
+    // さくせん auto-battle: fill each awaiting command.
+    LaunchedEffect(awaiting?.id, battle.round,
+        battle.commands.size, state.battleTactics) {
+        val actor = awaiting ?: return@LaunchedEffect
+        val policy = tactics ?: return@LaunchedEffect
+        delay(when (state.battleSpeed) {
+            1 -> 180L; 2 -> 60L; else -> 420L
+        })
+        val command = CommandBattleRules.autoCommand(
+            state, actor.id, policy) ?: return@LaunchedEffect
+        onState(CommandBattleRules.chooseCommand(
+            state, actor.id, command))
+    }
+
+    fun pendingElement(): String? = when (pendingKind) {
+        "ATTACK" -> awaiting?.element
+        "SKILL" -> PartCatalogue.byId(pendingPartId)?.element
+        "SYNERGY" -> SynergyCatalogue.byId(pendingSynergyId)
+            ?.element
+        else -> null
+    }
+
+    fun chooseOnTarget(target: BattleActor,
+        partId: String = breakPartId) {
+        val kind = pendingKind ?: return
+        val aim = if (kind == "STRIP" && partId.isBlank())
+            target.breakableParts.firstOrNull {
+                it.id !in target.brokenPartIds
+            }?.id ?: "" else partId
+        if (kind == "STRIP" && aim.isBlank()) return
+        choose(BattleCommand(
+            kind = kind, targetId = target.id,
+            partId = pendingPartId, itemKind = pendingItemKind,
+            synergyId = pendingSynergyId, breakPartId = aim))
+    }
+
     @Composable
-    fun ActorView(actor: BattleActor, modifier: Modifier) {
+    fun EnemyView(actor: BattleActor, modifier: Modifier) {
         val wild = remember(actor.id, actor.species) {
             WildMonster(
                 id = actor.id, species = actor.species,
@@ -2104,17 +2190,37 @@ private fun BattlePanel(
                 attack = actor.attack, isBoss = actor.isBoss,
                 designSeed = "forge-v1", rare = actor.rare)
         }
-        val motion = motionAt(actor.slotIndex,
-            if (actor.side == "OWN") 10 else 0)
-        Column(modifier,
+        val motion = motionAt(actor.slotIndex, 0)
+        val element = pendingElement()
+        val discovered = Phase4BattleRules.ELEMENTS.filter {
+            (actor.species + "|" + it) in
+                state.discoveredWeaknesses
+        }
+        Column(modifier
+            .border(1.dp,
+                if (pendingKind != null && actor.alive)
+                    Color(0xFFFFC107) else Color.Transparent,
+                RoundedCornerShape(6.dp))
+            .clickable(enabled = pendingKind != null &&
+                actor.alive) { chooseOnTarget(actor) }
+            .padding(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
+            actor.intent?.let { intent ->
+                Text("意図: " + intent.label +
+                    "（" + intent.targetHint + "）",
+                    color = if (intent.kind ==
+                        IntentKind.CHARGE ||
+                        intent.kind == IntentKind.BIG_MOVE)
+                        DRed else Color(0xFFFFC107),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall)
+            }
             MonsterStaticSprite(
                 wild,
-                Modifier.size(if (actor.isBoss) 104.dp else 68.dp),
+                Modifier.size(if (actor.isBoss) 104.dp else 72.dp),
                 store, revision,
-                direction = if (actor.side == "OWN")
-                    dev.glyphlife.monsterquest.pixel.SpriteDir.RIGHT
-                else dev.glyphlife.monsterquest.pixel.SpriteDir.LEFT,
+                direction =
+                    dev.glyphlife.monsterquest.pixel.SpriteDir.LEFT,
                 animated = actor.alive,
                 motion = motion?.motion,
                 motionFrame = motion?.let { motionFrame(it) } ?: 0)
@@ -2130,41 +2236,130 @@ private fun BattlePanel(
                     else Color(0xFFF5F5F5),
                 height = 7.dp)
             Text("HP " + actor.hp + "/" + actor.maxHp + " " +
-                actor.element,
+                actor.element + "属性",
                 color = DMuted,
                 style = MaterialTheme.typography.labelSmall)
-            if (actor.wornParts.isNotEmpty()) {
-                Text(actor.wornParts.joinToString(" ") { part ->
-                    "[" + part.slot.icon + ":" + part.name +
-                        when {
-                            part.id in actor.brokenPartIds ->
-                                "（破壊！）"
-                            (actor.partDamage[part.id] ?: 0) > 0 ->
-                                " " + actor.partDamage[part.id] +
-                                    "/" + actor.partThreshold(part.id)
-                            else -> ""
-                        } + "]"
-                }, color = Color(0xFFFFC107),
-                    style = MaterialTheme.typography.labelSmall)
-            } else if (actor.side == "ENEMY" &&
-                actor.breakableParts.isNotEmpty()) {
-                Text(actor.breakableParts.joinToString(" ") { part ->
-                    "[部位:" + part.name +
-                        when {
-                            part.id in actor.brokenPartIds ->
-                                "（破壊！）"
-                            (actor.partDamage[part.id] ?: 0) > 0 ->
-                                " " + actor.partDamage[part.id] +
-                                    "/" + actor.partThreshold(part.id)
-                            else -> ""
-                        } + "]"
-                }, color = Color(0xFFFFC107),
+            if (discovered.isNotEmpty()) {
+                Text("発見済み弱点: " +
+                    discovered.joinToString("・"),
+                    color = Color(0xFFFFC107),
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (actor.sleep > 0) Text("眠り", color = DMuted,
+            if (element != null && actor.alive) {
+                Text(Phase4BattleRules.reactionPreview(
+                    element, actor.element) +
+                    if ((actor.species + "|" + element) in
+                        state.discoveredWeaknesses)
+                        "　弱点！" else "",
+                    color = Color(0xFF8FE3FF),
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            for (part in actor.breakableParts) {
+                val broken = part.id in actor.brokenPartIds
+                val remaining = (actor.partThreshold(part.id) -
+                    (actor.partDamage[part.id] ?: 0))
+                    .coerceAtLeast(0)
+                val charged = part.id == actor.chargedPartId &&
+                    actor.intentKind == IntentKind.CHARGE.name
+                Box(Modifier.fillMaxWidth()
+                    .padding(vertical = 2.dp)
+                    .background(
+                        when {
+                            broken -> Color(0xFF262626)
+                            charged -> DRed
+                            breakPartId == part.id ->
+                                Color(0xFF8A6D00)
+                            else -> Color(0xFF1C1C1C)
+                        }, RoundedCornerShape(6.dp))
+                    .clickable(enabled = !broken &&
+                        actor.alive) {
+                        breakPartId = part.id
+                        if (pendingKind != null)
+                            chooseOnTarget(actor, part.id)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text("[" + part.slot.icon + "] " + part.name +
+                        if (broken) "（破壊！）"
+                        else " 耐久" + remaining + "/" +
+                            actor.partThreshold(part.id) +
+                            " 率" + CommandBattleRules
+                                .dropChancePercent(actor, part.id,
+                                    dropBonus) + "%" +
+                            if (charged) " ←大技の核！" else "",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (actor.isBoss) {
+                Text("倒すと着けているパーツ1個確定",
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            val status = listOfNotNull(
+                if (actor.sleep > 0) "眠り/麻痺" else null,
+                if (actor.poisonTurns > 0) "毒" else null,
+                if (actor.dotTurns > 0) "継続ダメ" else null,
+                if (actor.attackPercent != 0)
+                    "攻撃" + actor.attackPercent + "%" else null,
+                if (actor.speedPercent != 0)
+                    "素早さ" + actor.speedPercent + "%" else null,
+                if (actor.vulnerablePercent > 0)
+                    "被ダメ+" + actor.vulnerablePercent + "%"
+                    else null,
+                if (actor.defending) "防御中" else null)
+            if (status.isNotEmpty()) Text(
+                status.joinToString(" "),
+                color = DMuted,
                 style = MaterialTheme.typography.labelSmall)
-            if (actor.poisonTurns > 0) Text("毒", color = DMuted,
+        }
+    }
+
+    @Composable
+    fun OwnView(actor: BattleActor, modifier: Modifier) {
+        val body = state.ownBodies.firstOrNull {
+            it.id == actor.bodyId
+        }
+        val motion = motionAt(actor.slotIndex, 10)
+        Column(modifier
+            .border(1.dp,
+                if (actor.id == awaiting?.id) DRed
+                else Color.Transparent,
+                RoundedCornerShape(6.dp))
+            .padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (body != null) {
+                ChimeraSprite(body, Modifier.size(96.dp),
+                    animated = actor.alive,
+                    lunge = if (motion?.motion ==
+                        DungeonRules.MOTION_ATTACK) 1f else 0f,
+                    shake = if (motion?.motion ==
+                        DungeonRules.MOTION_HIT) 1f else 0f)
+            }
+            Text(actor.name,
+                color = if (actor.alive) DText else DMuted,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium)
+            SegmentedBar(
+                if (actor.maxHp <= 0) 0f
+                else actor.hp / actor.maxHp.toFloat(),
+                modifier = Modifier.fillMaxWidth(),
+                fill = if (actor.hp <= actor.maxHp / 4) DRed
+                    else Color(0xFF7DFF9A),
+                height = 7.dp)
+            Text("HP " + actor.hp + "/" + actor.maxHp + " " +
+                actor.element + "属性",
+                color = DMuted,
                 style = MaterialTheme.typography.labelSmall)
+            Text("AP " + "●".repeat(actor.ap) +
+                "○".repeat((Phase4BattleRules.MAX_AP -
+                    actor.ap).coerceAtLeast(0)) + " " + actor.ap,
+                color = Color(0xFF8FE3FF),
+                style = MaterialTheme.typography.labelSmall)
+            if (battle.round <= actor.defenselessUntilRound) {
+                Text("無防備！", color = DRed,
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 
@@ -2176,13 +2371,23 @@ private fun BattlePanel(
                 DotText(if (battle.boss) "BOSS" else "BATTLE",
                     dot = 2.6.dp, color = DRed)
                 Spacer(Modifier.width(10.dp))
-                Text("ラウンド" + battle.round, color = DMuted,
+                Text("ラウンド" + battle.round +
+                    if (battle.lastChainCount > 0)
+                        "　弱点連鎖" + battle.lastChainCount
+                    else "",
+                    color = DMuted,
                     style = MaterialTheme.typography.labelMedium)
             }
+            Spacer(Modifier.height(4.dp))
+            Text("行動順: " + CommandBattleRules
+                .turnOrder(battle).joinToString(" → ") {
+                    it.name + if (it.side == "OWN") "" else "（敵）"
+                }, color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth()) {
                 for (actor in battle.enemyActors) {
-                    ActorView(actor, Modifier.weight(1f))
+                    EnemyView(actor, Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -2190,7 +2395,7 @@ private fun BattlePanel(
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth()) {
                 for (actor in battle.ownActors) {
-                    ActorView(actor, Modifier.weight(1f))
+                    OwnView(actor, Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -2200,86 +2405,150 @@ private fun BattlePanel(
                     style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(8.dp))
+            // Presentation controls: speed / tactics / chart.
+            Row(Modifier.fillMaxWidth()) {
+                listOf("等速", "倍速", "スキップ")
+                    .forEachIndexed { i, label ->
+                        Button(
+                            onClick = {
+                                onState(state.copy(battleSpeed = i))
+                            },
+                            modifier = Modifier.weight(1f)
+                                .padding(horizontal = 2.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor =
+                                    if (state.battleSpeed == i) DRed
+                                    else Color(0xFF262626),
+                                contentColor = Color.White)
+                        ) { Text(label) }
+                    }
+                Button(
+                    onClick = { chartOpen = !chartOpen },
+                    modifier = Modifier.weight(1f)
+                        .padding(horizontal = 2.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (chartOpen)
+                            Color(0xFF8A6D00)
+                        else Color(0xFF262626),
+                        contentColor = Color.White)
+                ) { Text("相性表") }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        onState(state.copy(battleTactics = ""))
+                    },
+                    modifier = Modifier.weight(1f)
+                        .padding(horizontal = 2.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (tactics == null) DRed
+                        else Color(0xFF262626),
+                        contentColor = Color.White)
+                ) { Text("手動") }
+                for (policy in Tactics.entries) {
+                    Button(
+                        onClick = {
+                            onState(state.copy(
+                                battleTactics = policy.name))
+                        },
+                        modifier = Modifier.weight(1.4f)
+                            .padding(horizontal = 2.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor =
+                                if (tactics == policy) DRed
+                                else Color(0xFF262626),
+                            contentColor = Color.White)
+                    ) {
+                        Text(policy.labelJa,
+                            style = MaterialTheme.typography
+                                .labelSmall)
+                    }
+                }
+            }
+            if (tactics != null) {
+                Text("さくせん「" + tactics.labelJa + "」: " +
+                    tactics.descriptionJa,
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            if (chartOpen) {
+                Spacer(Modifier.height(6.dp))
+                Text("属性反応表（行=攻撃側、列=防御側）",
+                    color = DText, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium)
+                val elements = Phase4BattleRules.ELEMENTS
+                Text("　　" + elements.joinToString("　　"),
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+                for (atk in elements) {
+                    Text(atk + " " + elements.joinToString(" ") {
+                        def ->
+                            val reaction = Phase4BattleRules
+                                .reaction(atk, def)
+                            val mark = when (DungeonRules
+                                .effectiveness(atk, def)) {
+                                1.5 -> "◎"
+                                0.67 -> "△"
+                                else -> "・"
+                            }
+                            mark + (reaction?.nameJa ?: "なし")
+                        }, color = DText,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                Text("◎効果ばつぐん1.5倍　△いまひとつ0.67倍",
+                    color = DMuted,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            Spacer(Modifier.height(8.dp))
             if (awaiting == null) {
                 Text("…", color = DMuted)
+            } else if (tactics != null) {
+                Text(awaiting.name + "はさくせんで行動中…",
+                    color = DText, fontWeight = FontWeight.Bold)
             } else if (pendingKind != null) {
                 val part = PartCatalogue.byId(pendingPartId)
-                val targets = when {
-                    pendingKind == "ITEM" &&
-                        pendingItemKind in listOf(
-                            "POTION", "APPLE", "POWER") ->
-                        battle.ownActors
+                val allyTargets = pendingKind == "ITEM" &&
+                    pendingItemKind in listOf(
+                        "POTION", "APPLE", "POWER") ||
                     pendingKind == "SKILL" &&
-                        part?.skill?.scope == SkillScope.ALLY ->
-                        battle.ownActors
+                        part?.skill?.scope == SkillScope.ALLY ||
                     pendingKind == "SYNERGY" &&
                         SynergyCatalogue.byId(pendingSynergyId)
-                            ?.skill?.scope == SkillScope.ALLY ->
-                        battle.ownActors
-                    else -> battle.enemyActors.filter { it.alive }
-                }
-                Text(awaiting.name + "の対象を選ぶ", color = DText,
-                    fontWeight = FontWeight.Bold)
+                            ?.skill?.scope == SkillScope.ALLY
+                Text(awaiting.name + "の対象を選ぶ" +
+                    if (pendingKind == "STRIP")
+                        "（部位バッジをタップ）" else
+                        "（敵か部位バッジをタップ）",
+                    color = DText, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                if (breakAim) {
-                    Text("部位破壊を狙う: 壊すとドロップ率アップ",
-                        color = Color(0xFFFFC107),
-                        style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.height(4.dp))
-                }
+                val targets = if (allyTargets) battle.ownActors
+                    else battle.enemyActors.filter { it.alive }
                 Row(Modifier.fillMaxWidth()) {
                     for (target in targets) {
                         Column(Modifier.weight(1f)
                             .padding(horizontal = 3.dp)) {
                             Button(
-                                onClick = {
-                                    choose(BattleCommand(
-                                        kind = pendingKind ?: "ATTACK",
-                                        targetId = target.id,
-                                        partId = pendingPartId,
-                                        itemKind = pendingItemKind,
-                                        synergyId = pendingSynergyId))
-                                },
+                                onClick = { chooseOnTarget(target) },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(6.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = DRed,
                                     contentColor = Color.White)
                             ) { Text(target.name) }
-                            if (breakAim && target.side == "ENEMY") {
-                                for (breakPart in
-                                    target.breakableParts) {
-                                    if (breakPart.id in
-                                        target.brokenPartIds) continue
-                                    Spacer(Modifier.height(4.dp))
-                                    Button(
-                                        onClick = {
-                                            choose(BattleCommand(
-                                                kind = pendingKind
-                                                    ?: "ATTACK",
-                                                targetId = target.id,
-                                                partId = pendingPartId,
-                                                itemKind =
-                                                    pendingItemKind,
-                                                synergyId =
-                                                    pendingSynergyId,
-                                                breakPartId =
-                                                    breakPart.id))
-                                        },
-                                        modifier =
-                                            Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(6.dp),
-                                        colors = ButtonDefaults
-                                            .buttonColors(
-                                                containerColor =
-                                                    Color(0xFF8A6D00),
-                                                contentColor =
-                                                    Color.White)
-                                    ) {
-                                        Text("部位「" + breakPart.name +
-                                            "」を狙う")
-                                    }
-                                }
+                            val element = pendingElement()
+                            if (element != null &&
+                                target.side == "ENEMY") {
+                                Text(Phase4BattleRules
+                                    .reactionPreview(element,
+                                        target.element),
+                                    color = Color(0xFF8FE3FF),
+                                    style = MaterialTheme.typography
+                                        .labelSmall)
                             }
                         }
                     }
@@ -2290,6 +2559,7 @@ private fun BattlePanel(
                     pendingPartId = ""
                     pendingItemKind = ""
                     pendingSynergyId = ""
+                    breakPartId = ""
                 }, shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF262626),
@@ -2359,7 +2629,8 @@ private fun BattlePanel(
                 val body = state.ownBodies.firstOrNull {
                     it.id == awaiting.bodyId
                 }
-                Text(awaiting.name + "のコマンド", color = DText,
+                Text(awaiting.name + "のコマンド（AP" +
+                    awaiting.ap + "）", color = DText,
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
@@ -2373,6 +2644,20 @@ private fun BattlePanel(
                             containerColor = DRed,
                             contentColor = Color.White)
                     ) { Text("たたかう") }
+                    Button(
+                        onClick = { pendingKind = "STRIP" },
+                        enabled = awaiting.ap >=
+                            Phase4BattleRules.STRIP_AP_COST,
+                        modifier = Modifier.weight(1f)
+                            .padding(horizontal = 3.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF8A6D00),
+                            contentColor = Color.White)
+                    ) {
+                        Text("はぎとる AP" +
+                            Phase4BattleRules.STRIP_AP_COST)
+                    }
                     Button(
                         onClick = { itemMode = true },
                         modifier = Modifier.weight(1f)
@@ -2397,21 +2682,10 @@ private fun BattlePanel(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Button(
-                    onClick = { breakAim = !breakAim },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (breakAim)
-                            Color(0xFF8A6D00) else Color(0xFF262626),
-                        contentColor = Color.White)
-                ) {
-                    Text("部位破壊を狙う: " +
-                        if (breakAim) "ON（対象選択で部位を選ぶ）"
-                        else "OFF")
-                }
                 if (body != null) {
-                    for (part in body.graftedParts) {
+                    for (part in body.activeParts) {
+                        val cost = Phase4BattleRules.skillCost(
+                            part.skill, false)
                         Button(
                             onClick = {
                                 when (part.skill.scope) {
@@ -2426,6 +2700,7 @@ private fun BattlePanel(
                                         partId = part.id))
                                 }
                             },
+                            enabled = awaiting.ap >= cost,
                             modifier = Modifier.fillMaxWidth()
                                 .padding(vertical = 3.dp),
                             shape = RoundedCornerShape(6.dp),
@@ -2435,14 +2710,28 @@ private fun BattlePanel(
                         ) {
                             Text("[" + part.slot.icon + "] " +
                                 part.skill.name + "（" + part.name +
-                                "・" + part.element + "・熟練Lv" +
+                                "・" + part.element + "・威力" +
+                                Phase4BattleRules
+                                    .skillPowerScore(part.skill) +
+                                "・AP" + cost + "・熟練Lv" +
                                 OwnMonsterRules.proficiencyLevel(
                                     OwnMonsterRules.proficiencyUses(
                                         body, part.id)) + "）")
                         }
                     }
+                    for (part in body.passiveParts) {
+                        Text("[受動] " + part.name + ": " +
+                            Phase4BattleRules
+                                .passiveEffectFor(part)
+                                .descriptionJa,
+                            color = DMuted,
+                            style = MaterialTheme.typography
+                                .labelSmall)
+                    }
                     for (synergy in
                         SynergyCatalogue.unlocked(body)) {
+                        val cost = Phase4BattleRules.skillCost(
+                            synergy.skill, true)
                         Button(
                             onClick = {
                                 when (synergy.skill.scope) {
@@ -2457,6 +2746,7 @@ private fun BattlePanel(
                                         synergyId = synergy.id))
                                 }
                             },
+                            enabled = awaiting.ap >= cost,
                             modifier = Modifier.fillMaxWidth()
                                 .padding(vertical = 3.dp),
                             shape = RoundedCornerShape(6.dp),
@@ -2466,7 +2756,10 @@ private fun BattlePanel(
                         ) {
                             Text("シナジー「" + synergy.name + "」" +
                                 "（" + synergy.element + "・" +
-                                synergy.skill.name + "）")
+                                synergy.skill.name + "・威力" +
+                                Phase4BattleRules.skillPowerScore(
+                                    synergy.skill) +
+                                "・AP" + cost + "）")
                         }
                     }
                     if (body.graftedParts.isEmpty()) {

@@ -187,6 +187,13 @@ data class QuestState(
     val hasLastPlace: Boolean = false,
     val lastPlaceLat: Double = 0.0,
     val lastPlaceLon: Double = 0.0,
+    /** Phase 4: discovered enemy weaknesses, "species|element"
+     *  keys; shown permanently in battle once discovered. */
+    val discoveredWeaknesses: Set<String> = emptySet(),
+    /** Phase 4 battle presentation: 0 normal, 1 fast, 2 skip. */
+    val battleSpeed: Int = 0,
+    /** Phase 4 auto-tactics （さくせん） name; "" = manual. */
+    val battleTactics: String = "",
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,

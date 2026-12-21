@@ -244,17 +244,25 @@ class RedesignPhase1Test {
                 ownPartyIds = listOf(full.id)), Random(41))
         val weak = WildMonster(
             id = "weak2", species = "スライム", element = "水",
-            maxHp = 5, attack = 1, bodyType = "SPIRIT",
+            maxHp = 40, attack = 1, bodyType = "SPIRIT",
             designSeed = "forge-v1")
         state = CommandBattleRules.startBattle(
             state, listOf(weak), boss = false, rng = Random(42))
-        val battle = state.dungeonRun.battle!!
-        val actor = CommandBattleRules.awaitingActor(battle)!!
-        val target = battle.enemyActors.first()
+        var battle = state.dungeonRun.battle!!
+        var actor = CommandBattleRules.awaitingActor(battle)!!
+        var target = battle.enemyActors.first()
+        // Phase 4 AP: a synergy costs more than the starting
+        // AP, so round 1 is a basic attack to save up.
+        state = CommandBattleRules.chooseCommand(
+            state, actor.id,
+            BattleCommand("ATTACK", target.id), Random(43))
+        battle = state.dungeonRun.battle!!
+        actor = CommandBattleRules.awaitingActor(battle)!!
+        target = battle.enemyActors.first()
         state = CommandBattleRules.chooseCommand(
             state, actor.id,
             BattleCommand("SYNERGY", target.id,
-                synergyId = "flame_claw_tail"), Random(43))
+                synergyId = "flame_claw_tail"), Random(44))
         assertNull(state.dungeonRun.battle)
     }
 

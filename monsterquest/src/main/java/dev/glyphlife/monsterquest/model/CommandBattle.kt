@@ -37,8 +37,45 @@ data class BattleActor(
      *  the parts they wear. */
     val breakablePartIds: List<String> = emptyList(),
     val partDamage: Map<String, Int> = emptyMap(),
-    val brokenPartIds: Set<String> = emptySet()
+    val brokenPartIds: Set<String> = emptySet(),
+    /** Phase 4 AP (own actors; enemies do not spend AP). */
+    val ap: Int = 0,
+    /** Phase 4 telegraphed enemy intent for this round. */
+    val intentKind: String = "",
+    val intentLabel: String = "",
+    val intentPower: Double = 1.0,
+    /** Worn part the boss is charging its big move through. */
+    val chargedPartId: String = "",
+    val defending: Boolean = false,
+    /** Round through which はぎとる defenseless applies. */
+    val defenselessUntilRound: Int = 0,
+    /** はぎとる stacks per breakable part id (enemies). */
+    val stripStacks: Map<String, Int> = emptyMap(),
+    /** Reaction status: percent modifiers + remaining rounds. */
+    val attackPercent: Int = 0,
+    val attackPercentTurns: Int = 0,
+    val speedPercent: Int = 0,
+    val speedPercentTurns: Int = 0,
+    val vulnerablePercent: Int = 0,
+    val vulnerableTurns: Int = 0,
+    val dotPercent: Int = 0,
+    val dotTurns: Int = 0,
+    val healBlockPercent: Int = 0,
+    val healBlockTurns: Int = 0
 ) {
+    val intent: EnemyIntent?
+        get() = IntentKind.entries
+            .firstOrNull { it.name == intentKind }?.let { kind ->
+                EnemyIntent(kind, intentLabel,
+                    if (kind == IntentKind.BIG_MOVE ||
+                        kind == IntentKind.CHARGE) "全体"
+                    else if (kind == IntentKind.DEFEND ||
+                        kind == IntentKind.HEAL) "自分"
+                    else "単体", intentPower)
+            }
+    val effectiveSpeed: Int
+        get() = (speed * (100 + speedPercent) / 100)
+            .coerceAtLeast(1)
     val alive: Boolean get() = hp > 0
     val wornParts: List<PartDef>
         get() = wornPartIds.mapNotNull(PartCatalogue::byId)
@@ -52,7 +89,7 @@ data class BattleActor(
 }
 
 data class BattleCommand(
-    /** ATTACK / SKILL / SYNERGY / ITEM / FLEE. */
+    /** ATTACK / SKILL / SYNERGY / ITEM / FLEE / STRIP. */
     val kind: String,
     val targetId: String = "",
     val partId: String = "",
@@ -81,7 +118,12 @@ data class CommandBattle(
     val wifiBaseHash: String = "",
     val rareSpawnId: String = "",
     /** Ally stat bonus percent (own-territory battles). */
-    val allyBonusPercent: Int = 0
+    val allyBonusPercent: Int = 0,
+    /** Parts broken while a boss charged / unleashed its big
+     *  move; decides cancellation (Phase 4 telegraph). */
+    val chargeBrokenPartIds: Set<String> = emptySet(),
+    /** Weakness chain count reached last round (display). */
+    val lastChainCount: Int = 0
 ) {
     val ownActors: List<BattleActor>
         get() = actors.filter { it.side == "OWN" }
@@ -711,7 +753,8 @@ object CommandBattleRules {
                     .coerceAtLeast(1),
                 speed = stats.speed,
                 side = "OWN",
-                slotIndex = i
+                slotIndex = i,
+                ap = Phase4BattleRules.START_AP
             )
         }
         val enemies = foes.mapIndexed { i, foe ->
@@ -744,9 +787,10 @@ object CommandBattleRules {
                 else PartCatalogue.dropsFor(foe.species)
                     .map { it.id }
             ).let { actor ->
-                if (actor.isBoss)
+                val withParts = if (actor.isBoss)
                     actor.copy(breakablePartIds = actor.wornPartIds)
                 else actor
+                withIntent(withParts, 1, rng)
             }
         }
         val bossActor = enemies.firstOrNull { it.isBoss }
@@ -787,6 +831,68 @@ object CommandBattleRules {
         )
     }
 
+    /** Assigns the telegraphed intent for [round] to an enemy. */
+    fun withIntent(actor: BattleActor, round: Int,
+        rng: Random): BattleActor {
+        if (actor.side != "ENEMY" || !actor.alive) return actor
+        val intent = Phase4BattleRules.decideIntent(
+            isBoss = actor.isBoss, turn = round,
+            hpFraction = if (actor.maxHp <= 0) 0.0
+                else actor.hp.toDouble() / actor.maxHp,
+            hasWornParts = actor.wornParts.any {
+                it.id !in actor.brokenPartIds
+            }, rng = rng)
+        val charged = if (intent.kind == IntentKind.CHARGE)
+            actor.wornParts
+                .filter { it.id !in actor.brokenPartIds }
+                .let { pool ->
+                    if (pool.isEmpty()) ""
+                    else pool[rng.nextInt(pool.size)].id
+                }
+        else actor.chargedPartId
+        return actor.copy(
+            intentKind = intent.kind.name,
+            intentLabel = intent.label,
+            intentPower = intent.powerMultiplier,
+            chargedPartId = charged,
+            defending = intent.kind == IntentKind.DEFEND)
+    }
+
+    /** Displayed drop chance percent for one enemy part,
+     *  including はぎとる stacks. Boss worn parts: one drops
+     *  guaranteed at victory; a broken one is that part. */
+    fun dropChancePercent(enemy: BattleActor,
+        partId: String, dropBonusPercent: Int = 0): Int {
+        val stacks = enemy.stripStacks[partId] ?: 0
+        val broken = partId in enemy.brokenPartIds
+        val base = if (broken) 0.45
+            else (PartCatalogue.DROP_PERCENT +
+                dropBonusPercent) / 100.0
+        return (Phase4BattleRules.stripDropChance(
+            base, broken, stacks) * 100).toInt()
+    }
+
+    /** Turn order for display: effective speed, own first. */
+    fun turnOrder(battle: CommandBattle): List<BattleActor> =
+        battle.actors.filter { it.alive }
+            .sortedWith(compareByDescending<BattleActor> {
+                it.effectiveSpeed
+            }.thenBy { if (it.side == "OWN") 0 else 1 }
+                .thenBy { it.slotIndex })
+
+    /** AP cost of a command for [actor] (0 = free). */
+    fun commandCost(state: QuestState, actor: BattleActor,
+        command: BattleCommand): Int = when (command.kind) {
+        "SKILL" -> PartCatalogue.byId(command.partId)?.let {
+            Phase4BattleRules.skillCost(it.skill, false)
+        } ?: 0
+        "SYNERGY" -> SynergyCatalogue.byId(command.synergyId)
+            ?.let { Phase4BattleRules.skillCost(it.skill, true) }
+            ?: 0
+        "STRIP" -> Phase4BattleRules.STRIP_AP_COST
+        else -> 0
+    }
+
     fun awaitingActor(battle: CommandBattle): BattleActor? =
         battle.ownActors.firstOrNull {
             it.alive && it.id !in battle.commands
@@ -803,7 +909,14 @@ object CommandBattleRules {
         val actor = battle.actor(actorId) ?: return ready
         if (!actor.alive || actor.side != "OWN") return ready
         if (!validCommand(ready, battle, actor, command)) return ready
+        val cost = commandCost(ready, actor, command)
         val nextBattle = battle.copy(
+            actors = battle.actors.map {
+                if (it.id == actorId)
+                    it.copy(ap = Phase4BattleRules
+                        .spendAp(it.ap, cost))
+                else it
+            },
             commands = battle.commands + (actorId to command))
         val next = ready.copy(dungeonRun =
             ready.dungeonRun.copy(battle = nextBattle))
@@ -826,6 +939,9 @@ object CommandBattleRules {
             val part = PartCatalogue.byId(command.partId)
             body != null && part != null &&
                 body.slots[part.slot] == part.id &&
+                body.modeAt(part.slot) == GraftMode.ACTIVE &&
+                actor.ap >= Phase4BattleRules
+                    .skillCost(part.skill, false) &&
                 validSkillTarget(battle, actor, part.skill,
                     command.targetId) &&
                 validBreakTarget(battle, command, part.skill)
@@ -836,12 +952,17 @@ object CommandBattleRules {
             }
             val synergy = SynergyCatalogue.byId(command.synergyId)
             body != null && synergy != null &&
+                actor.ap >= Phase4BattleRules
+                    .skillCost(synergy.skill, true) &&
                 synergy in SynergyCatalogue.unlocked(body) &&
                 validSkillTarget(battle, actor, synergy.skill,
                     command.targetId) &&
                 validBreakTarget(battle, command, synergy.skill)
         }
         "ITEM" -> validItemCommand(state, battle, command)
+        "STRIP" -> actor.ap >= Phase4BattleRules.STRIP_AP_COST &&
+            command.breakPartId.isNotBlank() &&
+            validBreakTarget(battle, command)
         "FLEE" -> !battle.boss
         else -> false
     }
@@ -905,6 +1026,110 @@ object CommandBattleRules {
         }
     }
 
+    /** さくせん auto-battle: one command for [actorId] under
+     *  [tactics], via the pure Phase4 decision helper. */
+    fun autoCommand(state: QuestState, actorId: String,
+        tactics: Tactics): BattleCommand? {
+        val battle = state.dungeonRun.battle ?: return null
+        val actor = battle.actor(actorId) ?: return null
+        val body = state.ownBodies.firstOrNull {
+            it.id == actor.bodyId
+        } ?: return null
+        val enemies = battle.enemyActors.filter { it.alive }
+        if (enemies.isEmpty()) return null
+        // Skill menu: active part skills, then synergies.
+        val menu = mutableListOf<Pair<String, PartSkill>>()
+        val menuElement = mutableListOf<String>()
+        val menuSynergy = mutableListOf<Boolean>()
+        for (part in body.activeParts) {
+            menu += part.id to part.skill
+            menuElement += part.element
+            menuSynergy += false
+        }
+        for (synergy in SynergyCatalogue.unlocked(body)) {
+            menu += synergy.id to synergy.skill
+            menuElement += synergy.element
+            menuSynergy += true
+        }
+        val options = menu.mapIndexed { i, (_, skill) ->
+            TacticsSkillOption(
+                index = i, element = menuElement[i],
+                cost = Phase4BattleRules.skillCost(
+                    skill, menuSynergy[i]),
+                powerScore = Phase4BattleRules
+                    .skillPowerScore(skill),
+                isHeal = skill.effect == PartEffect.HEAL,
+                isSupport = skill.effect == PartEffect.BUFF,
+                isSynergy = menuSynergy[i])
+        }
+        val enemyOptions = enemies.mapIndexed { i, enemy ->
+            val part = enemy.breakableParts.firstOrNull {
+                it.id !in enemy.brokenPartIds
+            }
+            TacticsEnemyOption(
+                index = i, element = enemy.element,
+                hpFraction = if (enemy.maxHp <= 0) 0.0
+                    else enemy.hp.toDouble() / enemy.maxHp,
+                wornPartId = part?.id,
+                partDurabilityFraction = part?.let {
+                    val threshold = enemy.partThreshold(it.id)
+                    if (threshold <= 0) 0.0 else
+                        1.0 - (enemy.partDamage[it.id] ?: 0)
+                            .toDouble() / threshold
+                })
+        }
+        val decision = Phase4BattleRules.decideTactics(
+            TacticsInput(
+                tactics = tactics,
+                actorElement = actor.element,
+                actorHpFraction = if (actor.maxHp <= 0) 0.0
+                    else actor.hp.toDouble() / actor.maxHp,
+                lowestAllyHpFraction = battle.ownActors
+                    .filter { it.alive }
+                    .minOfOrNull {
+                        if (it.maxHp <= 0) 0.0
+                        else it.hp.toDouble() / it.maxHp
+                    } ?: 1.0,
+                ap = actor.ap, skills = options,
+                enemies = enemyOptions,
+                canStrip = enemies.any {
+                    it.breakableParts.any { part ->
+                        part.id !in it.brokenPartIds
+                    }
+                }))
+        val target = enemies.getOrNull(decision.enemyIndex)
+            ?: enemies.first()
+        fun skillCommand(): BattleCommand? {
+            val i = decision.skillIndex
+            if (i !in menu.indices) return null
+            val (id, skill) = menu[i]
+            val targetId = when (skill.scope) {
+                SkillScope.ALLY -> battle.ownActors
+                    .filter { it.alive }
+                    .minByOrNull { it.hp }?.id ?: actor.id
+                SkillScope.ALL_ALLIES, SkillScope.SELF -> actor.id
+                else -> target.id
+            }
+            return if (menuSynergy[i])
+                BattleCommand("SYNERGY", targetId, synergyId = id,
+                    breakPartId = decision.targetPartId ?: "")
+            else BattleCommand("SKILL", targetId, partId = id,
+                breakPartId = decision.targetPartId ?: "")
+        }
+        return when (decision.kind) {
+            TacticsActionKind.STRIP -> BattleCommand(
+                "STRIP", target.id,
+                breakPartId = decision.targetPartId ?: "")
+            TacticsActionKind.SKILL, TacticsActionKind.HEAL ->
+                skillCommand() ?: BattleCommand(
+                    "ATTACK", target.id,
+                    breakPartId = decision.targetPartId ?: "")
+            TacticsActionKind.ATTACK -> BattleCommand(
+                "ATTACK", target.id,
+                breakPartId = decision.targetPartId ?: "")
+        }
+    }
+
     // ---------------------------------------------------------- resolution
 
     private fun coords(actor: BattleActor): Pair<Int, Int> =
@@ -920,6 +1145,16 @@ object CommandBattleRules {
         val motions = mutableListOf<MotionEvent>()
         val fx = mutableListOf<FxEvent>()
         var result = ""
+        // Phase 4 round-local state.
+        var chainCount = 0
+        var pendingChainMultiplier = 1.0
+        var chargeBroken = battle0.chargeBrokenPartIds
+        fun bodyOf(actor: BattleActor): OwnMonster? =
+            next.ownBodies.firstOrNull { it.id == actor.bodyId }
+        fun passiveEffects(actor: BattleActor): List<PassiveEffect> =
+            bodyOf(actor)?.passiveParts?.map {
+                Phase4BattleRules.passiveEffectFor(it)
+            } ?: emptyList()
 
         fun actor(id: String): BattleActor? =
             actors.firstOrNull { it.id == id }
@@ -957,6 +1192,12 @@ object CommandBattleRules {
                         current.brokenPartIds + breakPartId
                     else current.brokenPartIds)
                 if (total >= threshold) {
+                    if (current.isBoss &&
+                        (current.intentKind ==
+                            IntentKind.CHARGE.name ||
+                            current.intentKind ==
+                            IntentKind.BIG_MOVE.name))
+                        chargeBroken = chargeBroken + breakPartId
                     val part = PartCatalogue.byId(breakPartId)
                     addLog("部位破壊！ " + current.name + "の「" +
                         (part?.name ?: breakPartId) +
@@ -977,7 +1218,9 @@ object CommandBattleRules {
         }
         fun heal(target: BattleActor, amount: Int): Int {
             val current = actor(target.id) ?: return 0
-            val healed = minOf(amount.coerceAtLeast(0),
+            val blocked = amount.coerceAtLeast(0) *
+                (100 - current.healBlockPercent) / 100
+            val healed = minOf(blocked,
                 current.maxHp - current.hp)
             if (healed > 0) {
                 replace(current.copy(hp = current.hp + healed))
@@ -1010,47 +1253,217 @@ object CommandBattleRules {
                 actors.filter { it.side == actor.side }
             SkillScope.SELF -> listOfNotNull(actor(actor.id))
         }
+        fun applyReaction(attacker: BattleActor,
+            target: BattleActor, element: String, dealt: Int) {
+            val reaction = Phase4BattleRules.reaction(
+                element, target.element) ?: return
+            var triggered = false
+            for (effect in reaction.effects) {
+                if (rng.nextDouble() >= effect.chance) continue
+                val subject = actor(
+                    if (effect.target == ReactionTarget.ATTACKER)
+                        attacker.id else target.id) ?: continue
+                if (!subject.alive) continue
+                triggered = true
+                val pct = (effect.magnitude * 100).toInt()
+                when (effect.kind) {
+                    ReactionEffectKind.ATTACK_UP,
+                    ReactionEffectKind.ATTACK_DOWN -> {
+                        val signed = if (effect.kind ==
+                            ReactionEffectKind.ATTACK_UP) pct
+                            else -pct
+                        replace(subject.copy(
+                            attackPercent = signed,
+                            attackPercentTurns =
+                                effect.durationTurns))
+                    }
+                    ReactionEffectKind.SPEED_DOWN ->
+                        replace(subject.copy(
+                            speedPercent = -pct,
+                            speedPercentTurns =
+                                effect.durationTurns))
+                    ReactionEffectKind.VULNERABLE ->
+                        replace(subject.copy(
+                            vulnerablePercent = pct,
+                            vulnerableTurns =
+                                effect.durationTurns))
+                    ReactionEffectKind.DAMAGE_OVER_TIME -> {
+                        val resist = passiveEffects(subject).any {
+                            it.kind == PassiveEffectKind.DOT_RESIST
+                        } && rng.nextDouble() < 0.40
+                        if (!resist) replace(subject.copy(
+                            dotPercent = maxOf(
+                                subject.dotPercent, pct),
+                            dotTurns = maxOf(subject.dotTurns,
+                                effect.durationTurns)))
+                    }
+                    ReactionEffectKind.DEFENDER_HEAL,
+                    ReactionEffectKind.ATTACKER_HEAL ->
+                        heal(subject,
+                            (subject.maxHp * effect.magnitude)
+                                .toInt().coerceAtLeast(1))
+                    ReactionEffectKind.DRAIN ->
+                        heal(subject,
+                            (dealt * effect.magnitude).toInt())
+                    ReactionEffectKind.PARALYZE -> {
+                        val resist = passiveEffects(subject).any {
+                            it.kind ==
+                                PassiveEffectKind.STATUS_RESIST
+                        } && rng.nextDouble() < 0.40
+                        if (!resist) replace(subject.copy(
+                            sleep = maxOf(subject.sleep,
+                                effect.durationTurns)))
+                    }
+                    ReactionEffectKind.BONUS_DAMAGE ->
+                        damage(subject,
+                            (dealt * effect.magnitude).toInt()
+                                .coerceAtLeast(1), attacker)
+                    ReactionEffectKind.CLEANSE ->
+                        replace(subject.copy(
+                            attackPercent = 0,
+                            attackPercentTurns = 0,
+                            speedPercent = 0,
+                            speedPercentTurns = 0,
+                            vulnerablePercent = 0,
+                            vulnerableTurns = 0,
+                            dotPercent = 0, dotTurns = 0,
+                            healBlockPercent = 0,
+                            healBlockTurns = 0,
+                            poisonTurns = 0))
+                    ReactionEffectKind.HEAL_BLOCK ->
+                        replace(subject.copy(
+                            healBlockPercent = pct,
+                            healBlockTurns =
+                                effect.durationTurns))
+                    ReactionEffectKind.AP_GAIN -> {
+                        val a = actor(attacker.id)
+                        if (a != null && a.side == "OWN")
+                            replace(a.copy(ap =
+                                Phase4BattleRules
+                                    .gainApImmediate(a.ap,
+                                        effect.magnitude.toInt())))
+                    }
+                }
+            }
+            if (triggered) addLog("属性反応「" + reaction.nameJa +
+                "」！" + reaction.descriptionJa)
+        }
         fun strike(
             attacker: BattleActor, target: BattleActor,
             base: Int, element: String, label: String,
             drainFraction: Double = 0.0, sleepTurns: Int = 0,
-            poisonTurns: Int = 0, breakPartId: String = ""
+            poisonTurns: Int = 0, breakPartId: String = "",
+            isBasic: Boolean = false
         ) {
             val currentAttacker = actor(attacker.id) ?: return
             val currentTarget = actor(target.id) ?: return
             if (!currentAttacker.alive || !currentTarget.alive) return
+            // Phase 4 multipliers: reaction attack percent,
+            // passive attack-up, weakness-chain pending bonus.
+            var effectiveBase = base.toDouble() *
+                (100 + currentAttacker.attackPercent) / 100.0
+            val passiveAtk = passiveEffects(currentAttacker)
+                .filter { it.kind == PassiveEffectKind.ATTACK_UP }
+                .sumOf { it.magnitude }
+            effectiveBase *= (1.0 + passiveAtk)
+            if (currentAttacker.side == "OWN") {
+                effectiveBase *= pendingChainMultiplier
+                pendingChainMultiplier = 1.0
+            }
             val hit = DungeonRules.rollHit(
-                base.coerceAtLeast(1), element, currentTarget.element,
+                effectiveBase.toInt().coerceAtLeast(1), element,
+                currentTarget.element,
                 rng, canStatus = true,
                 attackerHpFrac = currentAttacker.hp.toDouble() /
                     currentAttacker.maxHp)
-            // Resist affix: -20% from the matching element.
-            val resisted = if (currentTarget.side == "OWN") {
-                val body = next.ownBodies.firstOrNull {
-                    it.id == currentTarget.bodyId
-                }
+            var resisted = hit.dmg.toDouble()
+            if (currentTarget.side == "OWN") {
+                val body = bodyOf(currentTarget)
                 val hasResist = body?.slotAffixes?.values
                     ?.mapNotNull(AffixCatalogue::byId)
                     ?.any { it.resistElement == element } == true
-                if (hasResist) (hit.dmg * 0.8).toInt()
-                    .coerceAtLeast(1) else hit.dmg
-            } else hit.dmg
-            val dealt = damage(currentTarget, resisted,
+                if (hasResist) resisted *= 0.8
+                val passiveResist = passiveEffects(currentTarget)
+                    .filter {
+                        it.kind ==
+                            PassiveEffectKind.ELEMENT_RESIST &&
+                            it.element == element
+                    }.sumOf { it.magnitude }
+                resisted *= (1.0 - passiveResist)
+            }
+            resisted *= (100 + currentTarget.vulnerablePercent) /
+                100.0
+            if (currentTarget.defending)
+                resisted *= Phase4BattleRules
+                    .INTENT_DEFEND_MULTIPLIER
+            if (battle0.round <=
+                currentTarget.defenselessUntilRound)
+                resisted *= Phase4BattleRules
+                    .DEFENSELESS_DAMAGE_MULTIPLIER
+            val dealt = damage(currentTarget,
+                resisted.toInt().coerceAtLeast(1),
                 currentAttacker, breakPartId)
             val after = actor(currentTarget.id)
             if (after != null && after.alive) {
+                val statusResist = passiveEffects(after).any {
+                    it.kind == PassiveEffectKind.STATUS_RESIST
+                } && rng.nextDouble() < 0.40
+                val dotResist = passiveEffects(after).any {
+                    it.kind == PassiveEffectKind.DOT_RESIST
+                } && rng.nextDouble() < 0.40
                 replace(after.copy(
-                    sleep = maxOf(after.sleep, hit.sleep, sleepTurns),
-                    poisonTurns = maxOf(after.poisonTurns,
-                        poisonTurns)))
+                    sleep = if (statusResist) after.sleep
+                        else maxOf(after.sleep, hit.sleep,
+                            sleepTurns),
+                    poisonTurns = if (dotResist)
+                        after.poisonTurns
+                        else maxOf(after.poisonTurns,
+                            poisonTurns)))
             }
-            val drain = hit.drain +
+            var drain = hit.drain +
                 (dealt * drainFraction).toInt()
+            if (isBasic) {
+                val lifesteal = passiveEffects(currentAttacker)
+                    .filter {
+                        it.kind == PassiveEffectKind.LIFESTEAL
+                    }.sumOf { it.magnitude }
+                drain += (dealt * lifesteal).toInt()
+            }
             if (drain > 0) heal(currentAttacker, drain)
             addLog(currentAttacker.name + "の" + label + "！" +
                 currentTarget.name + "に" + dealt + "ダメージ" +
                 DungeonRules.effNote(element, currentTarget.element) +
                 DungeonRules.skillNote(hit.skill))
+            // Phase 4: element reaction on top of effectiveness.
+            if (actor(currentTarget.id)?.alive == true &&
+                actor(currentAttacker.id)?.alive == true)
+                applyReaction(currentAttacker, currentTarget,
+                    element, dealt)
+            // Phase 4: weakness chain + AP + discovery.
+            if (currentAttacker.side == "OWN" &&
+                currentTarget.side == "ENEMY" &&
+                Phase4BattleRules.isWeakness(element,
+                    currentTarget.element)) {
+                chainCount++
+                val bonus = Phase4BattleRules
+                    .chainBonus(chainCount)
+                pendingChainMultiplier =
+                    bonus.nextDamageMultiplier
+                val a = actor(currentAttacker.id)
+                if (a != null && a.alive) replace(a.copy(ap =
+                    Phase4BattleRules.gainApImmediate(a.ap,
+                        Phase4BattleRules.AP_WEAKNESS_BONUS +
+                            bonus.extraAp)))
+                next = next.copy(discoveredWeaknesses =
+                    next.discoveredWeaknesses +
+                        (currentTarget.species + "|" + element))
+                addLog("弱点連鎖 " + chainCount + "！ 次の味方の" +
+                    "ダメージ" +
+                    (bonus.nextDamageMultiplier * 100).toInt() +
+                    "%・AP+" +
+                    (Phase4BattleRules.AP_WEAKNESS_BONUS +
+                        bonus.extraAp))
+            }
             checkEnd()
         }
         fun applySkill(
@@ -1213,46 +1626,84 @@ object CommandBattleRules {
             val target = if (rng.nextInt(100) < 35)
                 targets.minByOrNull { it.hp } ?: targets.first()
             else targets[rng.nextInt(targets.size)]
-            // Bosses may trigger synergies of their worn parts.
-            if (actor.isBoss) {
-                val synergies = SynergyCatalogue.unlocked(
-                    actor.wornPartIds.toSet())
-                if (synergies.isNotEmpty() &&
-                    rng.nextInt(100) < 35) {
-                    val synergy = synergies[
-                        rng.nextInt(synergies.size)]
-                    val targetId = when (synergy.skill.scope) {
-                        SkillScope.ALLY, SkillScope.ALL_ALLIES,
-                        SkillScope.SELF -> actor.id
-                        else -> target.id
+            // Phase 4: enemies act on their telegraphed intent.
+            when (actor.intentKind) {
+                IntentKind.CHARGE.name ->
+                    return BattleCommand("CHARGE", actor.id)
+                IntentKind.BIG_MOVE.name ->
+                    return BattleCommand("BIG_MOVE", target.id)
+                IntentKind.DEFEND.name ->
+                    return BattleCommand("DEFEND", actor.id)
+                IntentKind.HEAL.name ->
+                    return BattleCommand("HEAL_INTENT", actor.id)
+                IntentKind.SKILL.name -> {
+                    if (actor.isBoss) {
+                        val synergies = SynergyCatalogue.unlocked(
+                            actor.wornPartIds.filter {
+                                it !in actor.brokenPartIds
+                            }.toSet())
+                        if (synergies.isNotEmpty() &&
+                            rng.nextInt(100) < 40) {
+                            val synergy = synergies[
+                                rng.nextInt(synergies.size)]
+                            val targetId = when (
+                                synergy.skill.scope) {
+                                SkillScope.ALLY,
+                                SkillScope.ALL_ALLIES,
+                                SkillScope.SELF -> actor.id
+                                else -> target.id
+                            }
+                            return BattleCommand("SYNERGY",
+                                targetId, synergyId = synergy.id)
+                        }
+                        val pool = actor.wornParts.filter {
+                            it.id !in actor.brokenPartIds
+                        }
+                        if (pool.isNotEmpty()) {
+                            val part = pool[
+                                rng.nextInt(pool.size)]
+                            val targetId = when (part.skill.scope) {
+                                SkillScope.ALLY,
+                                SkillScope.ALL_ALLIES,
+                                SkillScope.SELF -> actor.id
+                                else -> target.id
+                            }
+                            return BattleCommand("SKILL",
+                                targetId, part.id)
+                        }
                     }
-                    return BattleCommand("SYNERGY", targetId,
-                        synergyId = synergy.id)
+                    // Ordinary enemy species skill: element
+                    // strike at intent power.
+                    return BattleCommand("ENEMY_SKILL", target.id)
                 }
+                else -> return BattleCommand("ATTACK", target.id)
             }
-            // Bosses use the skills of the parts they wear.
-            if (actor.isBoss && actor.wornParts.isNotEmpty() &&
-                rng.nextInt(100) < 55) {
-                val part = actor.wornParts[
-                    rng.nextInt(actor.wornParts.size)]
-                val targetId = when (part.skill.scope) {
-                    SkillScope.ALLY, SkillScope.ALL_ALLIES,
-                    SkillScope.SELF -> actor.id
-                    else -> target.id
-                }
-                return BattleCommand("SKILL", targetId, part.id)
-            }
-            return BattleCommand("ATTACK", target.id)
         }
 
-        val order = actors.filter { it.alive }
-            .sortedWith(compareByDescending<BattleActor> { it.speed }
-                .thenBy { if (it.side == "OWN") 0 else 1 }
-                .thenBy { it.slotIndex })
+        val order = turnOrder(battle0.copy(actors = actors))
         for (snapshot in order) {
             if (result.isNotEmpty()) break
             var actor = actor(snapshot.id) ?: continue
             if (!actor.alive) continue
+            // Phase 4 turn-start: passive regen, reaction DoT.
+            val regen = passiveEffects(actor)
+                .filter { it.kind == PassiveEffectKind.REGEN }
+                .sumOf { it.magnitude }
+            if (regen > 0 && actor.hp < actor.maxHp) {
+                heal(actor, (actor.maxHp * regen).toInt()
+                    .coerceAtLeast(1))
+                actor = actor(snapshot.id) ?: continue
+            }
+            if (actor.dotTurns > 0 && actor.dotPercent > 0) {
+                replace(actor.copy(
+                    dotTurns = actor.dotTurns - 1))
+                addLog(actor.name + "は継続ダメージを受けている！")
+                damage(actor, (actor.maxHp * actor.dotPercent /
+                    100).coerceAtLeast(1), null)
+                checkEnd()
+                actor = actor(snapshot.id) ?: continue
+                if (!actor.alive || result.isNotEmpty()) continue
+            }
             if (actor.poisonTurns > 0) {
                 replace(actor.copy(
                     poisonTurns = actor.poisonTurns - 1))
@@ -1295,6 +1746,84 @@ object CommandBattleRules {
                     if (synergy != null)
                         useSynergy(actor, synergy, command)
                 }
+                "STRIP" -> {
+                    val target = actor(command.targetId)
+                    if (target != null && target.alive &&
+                        command.breakPartId in
+                            target.breakablePartIds) {
+                        val stacks = ((target.stripStacks[
+                            command.breakPartId] ?: 0) + 1)
+                            .coerceAtMost(Phase4BattleRules
+                                .MAX_STRIP_STACKS)
+                        replace(target.copy(stripStacks =
+                            target.stripStacks +
+                                (command.breakPartId to stacks)))
+                        replace(actor.copy(
+                            defenselessUntilRound =
+                                battle0.round + 1))
+                        val part = PartCatalogue.byId(
+                            command.breakPartId)
+                        val updated = actor(target.id) ?: target
+                        addLog(actor.name + "は「" +
+                            (part?.name ?: command.breakPartId) +
+                            "」をはぎとろうとした！ ドロップ率" +
+                            dropChancePercent(updated,
+                                command.breakPartId) +
+                            "%（無防備になった）")
+                        motion(actor, DungeonRules.MOTION_ATTACK)
+                    }
+                }
+                "CHARGE" -> {
+                    val part = PartCatalogue.byId(
+                        actor.chargedPartId)
+                    addLog(actor.name + "は大技を溜めている！" +
+                        if (part != null)
+                            "「" + part.name +
+                                "」を壊せば止められる！"
+                        else "")
+                }
+                "BIG_MOVE" -> {
+                    val mult = Phase4BattleRules
+                        .bigMoveMultiplierAfterBreak(
+                            actor.chargedPartId, chargeBroken)
+                    if (mult <= 0.0) {
+                        addLog(actor.name +
+                            "の大技は部位破壊で止まった！")
+                    } else {
+                        if (mult < 1.0) addLog(actor.name +
+                            "の大技は部位破壊で弱まった！")
+                        for (target in alive("OWN")) {
+                            if (result.isNotEmpty()) break
+                            strike(actor, target,
+                                (actor.attack *
+                                    actor.intentPower * mult)
+                                    .toInt().coerceAtLeast(1),
+                                actor.element, "大技")
+                        }
+                    }
+                    chargeBroken = emptySet()
+                    val a = actor(actor.id)
+                    if (a != null) replace(a.copy(
+                        chargedPartId = ""))
+                }
+                "DEFEND" -> addLog(actor.name +
+                    "は身を守っている")
+                "HEAL_INTENT" -> {
+                    val healed = heal(actor,
+                        (actor.maxHp * Phase4BattleRules
+                            .INTENT_HEAL_FRACTION).toInt()
+                            .coerceAtLeast(1))
+                    addLog(actor.name + "は回復した！ HP+" + healed)
+                }
+                "ENEMY_SKILL" -> {
+                    val target = retarget(command, actor,
+                        SkillScope.ENEMY).firstOrNull()
+                    if (target != null) strike(actor, target,
+                        (actor.attack * actor.intentPower)
+                            .toInt().coerceAtLeast(1),
+                        actor.element,
+                        DungeonRules.skillName(actor.element))
+                }
                 "ITEM" -> useItem(actor, command)
                 else -> {
                     val target = retarget(command, actor,
@@ -1307,7 +1836,8 @@ object CommandBattleRules {
                             else 0
                         strike(actor, target, actor.attack + bonus,
                             actor.element, "こうげき",
-                            breakPartId = command.breakPartId)
+                            breakPartId = command.breakPartId,
+                            isBasic = true)
                     }
                 }
             }
@@ -1346,11 +1876,46 @@ object CommandBattleRules {
                     fx = fx, motions = motions), hp),
                 "バトルから離脱した"))
             else -> {
+                val nextRound = battle0.round + 1
+                val refreshed = actors.map { a ->
+                    var b = a
+                    if (b.side == "OWN" && b.alive)
+                        b = b.copy(ap = Phase4BattleRules
+                            .gainAp(b.ap, false))
+                    fun tick(turns: Int) =
+                        (turns - 1).coerceAtLeast(0)
+                    b = b.copy(
+                        attackPercentTurns =
+                            tick(b.attackPercentTurns),
+                        attackPercent = if (
+                            b.attackPercentTurns <= 1) 0
+                            else b.attackPercent,
+                        speedPercentTurns =
+                            tick(b.speedPercentTurns),
+                        speedPercent = if (
+                            b.speedPercentTurns <= 1) 0
+                            else b.speedPercent,
+                        vulnerableTurns = tick(b.vulnerableTurns),
+                        vulnerablePercent = if (
+                            b.vulnerableTurns <= 1) 0
+                            else b.vulnerablePercent,
+                        dotPercent = if (b.dotTurns <= 0) 0
+                            else b.dotPercent,
+                        healBlockTurns = tick(b.healBlockTurns),
+                        healBlockPercent = if (
+                            b.healBlockTurns <= 1) 0
+                            else b.healBlockPercent)
+                    if (b.side == "ENEMY" && b.alive)
+                        withIntent(b, nextRound, rng)
+                    else b
+                }
                 val battle = battle0.copy(
-                    actors = actors,
+                    actors = refreshed,
                     commands = emptyMap(),
-                    round = battle0.round + 1,
-                    log = log.takeLast(8)
+                    round = nextRound,
+                    log = log.takeLast(8),
+                    chargeBrokenPartIds = chargeBroken,
+                    lastChainCount = chainCount
                 )
                 next.copy(dungeonRun = say(
                     syncParty(next, run.copy(
@@ -1423,7 +1988,18 @@ object CommandBattleRules {
                     rng.nextInt(100) < 35) eggGain++
             } else {
                 val broken = enemy.brokenParts
-                if (broken.isNotEmpty()) {
+                // Phase 4: はぎとる stacks raise the displayed
+                // chance; roll each worked-loose part with it.
+                val stripped = enemy.stripStacks.keys
+                    .mapNotNull(PartCatalogue::byId)
+                if (stripped.isNotEmpty()) {
+                    for (part in stripped) {
+                        if (rng.nextInt(100) <
+                            dropChancePercent(enemy, part.id,
+                                dropBonus))
+                            recordDrop(part, enemy)
+                    }
+                } else if (broken.isNotEmpty()) {
                     // Part breaking: 8% -> 60% for broken parts.
                     for (part in broken) {
                         if (rng.nextInt(100) <
@@ -1478,11 +2054,17 @@ object CommandBattleRules {
         for (drop in drops) {
             held[drop.id] = (held[drop.id] ?: 0) + 1
         }
+        // Phase 4: a shiny party member raises affix rates.
+        val shinyBonus = if (OwnMonsterRules.party(next)
+                .any { it.aptitude.shiny })
+            (Phase4BattleRules.affixRateBonus(true) * 100)
+                .toInt() else 0
         val dropInstances = drops.map { drop ->
             PartInstance(
                 id = "part-" + java.util.UUID.randomUUID(),
                 partId = drop.id,
-                affixId = AffixCatalogue.roll(drop.rarity, rng),
+                affixId = AffixCatalogue.roll(drop.rarity, rng,
+                    bonusPercent = shinyBonus),
                 source = dropSources[drop.id] ?: "")
         }
         val affixNote = dropInstances
