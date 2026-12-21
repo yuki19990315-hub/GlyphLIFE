@@ -40,6 +40,50 @@ class EnemySourceUiState(
     val requestPermission: () -> Unit
 )
 
+/** Phase 3 place reading for the map: last-known coordinates
+ *  (local use only) plus the hashed WiFi identity. Raw
+ *  SSID/BSSID never leave this file. */
+class PlaceReading(
+    val hasLocation: Boolean,
+    val lat: Double,
+    val lon: Double,
+    /** Hash of the connected WiFi, "" when unavailable. */
+    val wifiHash: String
+)
+
+fun readPlace(context: Context, permissionGranted: Boolean)
+    : PlaceReading {
+    if (!permissionGranted)
+        return PlaceReading(false, 0.0, 0.0, "")
+    val wifiHash = EnemySourceRules.hashIdentity(
+        readWifiIdentity(context))
+    return try {
+        val manager = context
+            .getSystemService(Context.LOCATION_SERVICE)
+            as? LocationManager
+            ?: return PlaceReading(false, 0.0, 0.0, wifiHash)
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER)
+        for (provider in providers) {
+            @Suppress("MissingPermission")
+            val location = try {
+                manager.getLastKnownLocation(provider)
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            return PlaceReading(true, location.latitude,
+                location.longitude, wifiHash)
+        }
+        PlaceReading(false, 0.0, 0.0, wifiHash)
+    } catch (e: SecurityException) {
+        PlaceReading(false, 0.0, 0.0, wifiHash)
+    } catch (e: Exception) {
+        PlaceReading(false, 0.0, 0.0, wifiHash)
+    }
+}
+
 private fun readWifiIdentity(context: Context): String {
     return try {
         val wifi = context.applicationContext

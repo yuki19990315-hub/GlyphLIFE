@@ -172,6 +172,21 @@ data class QuestState(
     val questSeq: Int = 0,
     /** Phase 2: dungeon steps walked toward hatching an egg. */
     val eggStepProgress: Int = 0,
+    /** Phase 3: claimed map cells （領地） and WiFi bases （拠点）.
+     *  Coordinates are local-save only, never transmitted. */
+    val territories: List<Territory> = emptyList(),
+    val wifiBases: List<WifiBase> = emptyList(),
+    /** Phase 3: condition-limited rare spawns on the map. */
+    val rareSpawns: List<RareSpawn> = emptyList(),
+    /** Phase 3: last observed weather kind ("" = unknown) and
+     *  the epoch hour it was fetched; local hour last seen. */
+    val weatherKind: String = "",
+    val weatherFetchedHour: Long = 0L,
+    val conditionsHour: Int = -1,
+    /** Phase 3: last known place for map fallback (local only). */
+    val hasLastPlace: Boolean = false,
+    val lastPlaceLat: Double = 0.0,
+    val lastPlaceLon: Double = 0.0,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,

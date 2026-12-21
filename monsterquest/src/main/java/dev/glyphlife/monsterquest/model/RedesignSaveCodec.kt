@@ -26,7 +26,16 @@ object RedesignSaveCodec {
         val enemySourceRandom: Boolean = false,
         val huntQuests: List<HuntQuest> = emptyList(),
         val questSeq: Int = 0,
-        val eggStepProgress: Int = 0
+        val eggStepProgress: Int = 0,
+        val territories: List<Territory> = emptyList(),
+        val wifiBases: List<WifiBase> = emptyList(),
+        val rareSpawns: List<RareSpawn> = emptyList(),
+        val weatherKind: String = "",
+        val weatherFetchedHour: Long = 0L,
+        val conditionsHour: Int = -1,
+        val hasLastPlace: Boolean = false,
+        val lastPlaceLat: Double = 0.0,
+        val lastPlaceLon: Double = 0.0
     )
 
     private fun bodyJson(body: OwnMonster): JSONObject = JSONObject()
@@ -119,6 +128,47 @@ object RedesignSaveCodec {
             })
             .put("questSeq", ready.questSeq)
             .put("eggStepProgress", ready.eggStepProgress)
+            .put("territories", JSONArray().apply {
+                ready.territories.take(200).forEach { t ->
+                    put(JSONObject()
+                        .put("cellId", t.cellId)
+                        .put("centerLat", t.centerLat)
+                        .put("centerLon", t.centerLon)
+                        .put("element", t.element)
+                        .put("lordSpecies", t.lordSpecies)
+                        .put("claimedDay", t.claimedDay)
+                        .put("lastClaimHour", t.lastClaimHour)
+                        .put("defenseDueDay", t.defenseDueDay))
+                }
+            })
+            .put("wifiBases", JSONArray().apply {
+                ready.wifiBases.take(100).forEach { b ->
+                    put(JSONObject()
+                        .put("hash", b.hash)
+                        .put("cellId", b.cellId)
+                        .put("lat", b.lat)
+                        .put("lon", b.lon)
+                        .put("registeredDay", b.registeredDay))
+                }
+            })
+            .put("rareSpawns", JSONArray().apply {
+                ready.rareSpawns.take(20).forEach { s ->
+                    put(JSONObject()
+                        .put("id", s.id)
+                        .put("species", s.species)
+                        .put("element", s.element)
+                        .put("lat", s.lat)
+                        .put("lon", s.lon)
+                        .put("expiresHour", s.expiresHour)
+                        .put("conditionLabel", s.conditionLabel))
+                }
+            })
+            .put("weatherKind", ready.weatherKind)
+            .put("weatherFetchedHour", ready.weatherFetchedHour)
+            .put("conditionsHour", ready.conditionsHour)
+            .put("hasLastPlace", ready.hasLastPlace)
+            .put("lastPlaceLat", ready.lastPlaceLat)
+            .put("lastPlaceLon", ready.lastPlaceLon)
     }
 
     private fun bodiesFrom(array: JSONArray?): List<OwnMonster> =
@@ -309,7 +359,93 @@ object RedesignSaveCodec {
             questSeq = obj.optInt("questSeq", 0)
                 .coerceIn(0, 999999),
             eggStepProgress = obj.optInt("eggStepProgress", 0)
-                .coerceIn(0, Phase2Rules.EGG_HATCH_STEPS)
+                .coerceIn(0, Phase2Rules.EGG_HATCH_STEPS),
+            territories = obj.optJSONArray("territories")
+                ?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        runCatching {
+                            val o = arr.getJSONObject(i)
+                            val cellId = o.optString("cellId", "")
+                            if (Phase3Rules.cellCenter(cellId)
+                                == null) null
+                            else Territory(
+                                cellId = cellId.take(40),
+                                centerLat = o.optDouble(
+                                    "centerLat", 0.0)
+                                    .coerceIn(-90.0, 90.0),
+                                centerLon = o.optDouble(
+                                    "centerLon", 0.0)
+                                    .coerceIn(-180.0, 180.0),
+                                element = o.optString(
+                                    "element", "").take(8),
+                                lordSpecies = o.optString(
+                                    "lordSpecies", "").take(40),
+                                claimedDay = o.optLong(
+                                    "claimedDay", 0L),
+                                lastClaimHour = o.optLong(
+                                    "lastClaimHour", 0L),
+                                defenseDueDay = o.optLong(
+                                    "defenseDueDay", 0L))
+                        }.getOrNull()
+                    }.distinctBy { it.cellId }.take(200)
+                } ?: emptyList(),
+            wifiBases = obj.optJSONArray("wifiBases")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    runCatching {
+                        val o = arr.getJSONObject(i)
+                        val hash = o.optString("hash", "")
+                        if (hash.isBlank()) null
+                        else WifiBase(
+                            hash = hash.take(64),
+                            cellId = o.optString("cellId", "")
+                                .take(40),
+                            lat = o.optDouble("lat", 0.0)
+                                .coerceIn(-90.0, 90.0),
+                            lon = o.optDouble("lon", 0.0)
+                                .coerceIn(-180.0, 180.0),
+                            registeredDay = o.optLong(
+                                "registeredDay", 0L))
+                    }.getOrNull()
+                }.distinctBy { it.hash }.take(100)
+            } ?: emptyList(),
+            rareSpawns = obj.optJSONArray("rareSpawns")
+                ?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        runCatching {
+                            val o = arr.getJSONObject(i)
+                            val species = o.optString(
+                                "species", "")
+                            if (SpeciesCatalog.all.none {
+                                    it.name == species }) null
+                            else RareSpawn(
+                                id = o.optString("id", "")
+                                    .ifBlank { "rare-loaded-" + i }
+                                    .take(80),
+                                species = species.take(40),
+                                element = o.optString(
+                                    "element", "").take(8),
+                                lat = o.optDouble("lat", 0.0)
+                                    .coerceIn(-90.0, 90.0),
+                                lon = o.optDouble("lon", 0.0)
+                                    .coerceIn(-180.0, 180.0),
+                                expiresHour = o.optLong(
+                                    "expiresHour", 0L),
+                                conditionLabel = o.optString(
+                                    "conditionLabel", "").take(16))
+                        }.getOrNull()
+                    }.distinctBy { it.id }.take(20)
+                } ?: emptyList(),
+            weatherKind = obj.optString("weatherKind", "")
+                .take(16),
+            weatherFetchedHour = obj.optLong(
+                "weatherFetchedHour", 0L),
+            conditionsHour = obj.optInt("conditionsHour", -1)
+                .coerceIn(-1, 23),
+            hasLastPlace = obj.optBoolean("hasLastPlace", false),
+            lastPlaceLat = obj.optDouble("lastPlaceLat", 0.0)
+                .coerceIn(-90.0, 90.0),
+            lastPlaceLon = obj.optDouble("lastPlaceLon", 0.0)
+                .coerceIn(-180.0, 180.0)
         )
     }
 

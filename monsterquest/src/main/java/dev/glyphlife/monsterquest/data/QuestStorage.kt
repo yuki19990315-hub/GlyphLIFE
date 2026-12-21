@@ -211,6 +211,15 @@ class QuestStorage(context: Context) {
                 huntQuests = redesign.huntQuests,
                 questSeq = redesign.questSeq,
                 eggStepProgress = redesign.eggStepProgress,
+                territories = redesign.territories,
+                wifiBases = redesign.wifiBases,
+                rareSpawns = redesign.rareSpawns,
+                weatherKind = redesign.weatherKind,
+                weatherFetchedHour = redesign.weatherFetchedHour,
+                conditionsHour = redesign.conditionsHour,
+                hasLastPlace = redesign.hasLastPlace,
+                lastPlaceLat = redesign.lastPlaceLat,
+                lastPlaceLon = redesign.lastPlaceLon,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),

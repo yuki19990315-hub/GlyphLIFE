@@ -64,7 +64,7 @@ private val DMuted = Color(0xFF8A8A8A)
 
 private enum class TownPanel {
     NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO,
-    QUESTS
+    QUESTS, MAP
 }
 
 /** A one-shot particle effect playing over a dungeon cell. */
@@ -437,6 +437,7 @@ private fun TownHome(
                     TownPanel.RECORDS -> "記録"
                     TownPanel.HOWTO -> "遊び方"
                     TownPanel.QUESTS -> "狩猟依頼"
+                    TownPanel.MAP -> "マップ"
                     TownPanel.NONE -> ""
                 }, color = DText,
                     style = MaterialTheme.typography.titleMedium)
@@ -484,6 +485,13 @@ private fun TownHome(
             ShortcutCard("08", "狩猟依頼", "クエストボード", false,
                 Modifier.weight(1f)) { panel = TownPanel.QUESTS }
         }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            ShortcutCard("09", "マップ", "陣取り・天気・主とレア", false,
+                Modifier.weight(1f)) { panel = TownPanel.MAP }
+            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.weight(1f))
+        }
         }
         Spacer(Modifier.height(16.dp))
         when (panel) {
@@ -500,6 +508,7 @@ private fun TownHome(
             TownPanel.RECORDS -> RecordsPanel(state)
             TownPanel.HOWTO -> HowToPanel()
             TownPanel.QUESTS -> QuestBoardPanel(state, onState)
+            TownPanel.MAP -> MapPanel(state, onState)
         }
     }
 }
@@ -730,7 +739,13 @@ private fun HowToPanel() {
             "パーツ合成: 自モンスター画面で所持パーツ2つを選んで合成すると、新しいパーツになる。レア度が上がることも、接辞を引き継ぐこともある",
             "狩猟依頼: 町のクエストボードの依頼（指定種討伐・ボス討伐・部位破壊）を達成すると、金・卵・パーツがもらえる",
             "卵はダンジョンを歩くことでも孵化が進む。町で即孵化もできる",
-            "6スロット全部埋まった体は「進化」して称号と能力ボーナスを得る"
+            "6スロット全部埋まった体は「進化」して称号と能力ボーナスを得る",
+            "マップ: 実地図に自分の領地が色で出る。王冠（場所の主）と星（限定レア）だけが敵マーカーで、タップすると「たたかう」が出る。普通の敵は地図に出ない",
+            "陣取り: 同じ場所で10勝すると場所の主が出る。地図の王冠をタップして倒すと、その区画（約500m）が領地になり、接続中のWiFiは拠点として登録される",
+            "領地の得: 時間で収入が貯まる（受け取り式）、自分の領地では味方+10%、たまに卵、領地で休むと全回復",
+            "防衛戦: 5日ごとに主が戻ってくる。地図かリストで自分でタップした時だけ始まる。負けるか、期限+3日を過ぎて放置すると領地を失う",
+            "時間と天気: 夜は闇、雨は水、雷雨は雷みたいに有利な属性が変わり、その属性の敵が出やすく強くなる。夜限定・雨限定などのレアが地図に星で出ることがある（300m以内に近づいてタップ）",
+            "プライバシー: 座標と領地は端末内だけに保存。天気取得にだけ粗い座標（約1km単位）を送る。SSIDは保存も送信もしない。地図タイルと天気は通信が要り、オフラインではキャッシュ表示になる"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
