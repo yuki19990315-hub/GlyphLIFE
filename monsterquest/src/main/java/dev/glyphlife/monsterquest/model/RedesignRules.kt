@@ -61,7 +61,12 @@ data class OwnMonster(
     val aptitude: Aptitude = Aptitude(),
     /** Part id -> times its skill has been used (idea 4). */
     val proficiency: Map<String, Int> = emptyMap(),
-    val history: List<BodyHistoryEvent> = emptyList()
+    val history: List<BodyHistoryEvent> = emptyList(),
+    /** Phase 2: affix id per grafted slot ("" entries absent). */
+    val slotAffixes: Map<BodySlot, String> = emptyMap(),
+    /** Phase 2: all six slots filled -> evolved form. */
+    val evolved: Boolean = false,
+    val evolutionName: String = ""
 ) {
     fun partAt(slot: BodySlot): PartDef? =
         slots[slot]?.let(PartCatalogue::byId)
@@ -406,6 +411,10 @@ object OwnMonsterRules {
                 proficiency = body.proficiency
                     .filterKeys { PartCatalogue.byId(it) != null }
                     .mapValues { it.value.coerceIn(0, 9999) },
+                slotAffixes = body.slotAffixes.filter { (slot, affixId) ->
+                    body.slots.containsKey(slot) &&
+                        AffixCatalogue.byId(affixId) != null
+                },
                 history = body.history.takeLast(100)
             )
         }
@@ -424,21 +433,63 @@ object OwnMonsterRules {
             .filter { it in ids }.distinct().take(PARTY_MAX)
         if (party.isEmpty() && bodies.isNotEmpty())
             party = listOf(bodies.first().id)
-        val held = state.heldParts
-            .filterKeys { PartCatalogue.byId(it) != null }
-            .mapValues { it.value.coerceIn(0, 999) }
-            .filterValues { it > 0 }
+        // Phase 2: held parts are instances (affixes). Phase-1
+        // saves only have counts; migrate them to plain
+        // instances. Counts stay in sync for older UI code.
+        var instances = state.heldPartInstances
+            .filter { it.part != null }
+            .map { inst ->
+                inst.copy(affixId =
+                    if (AffixCatalogue.byId(inst.affixId) != null)
+                        inst.affixId else "")
+            }
+            .distinctBy { it.id }
+        if (instances.isEmpty() && state.heldParts.isNotEmpty()) {
+            instances = state.heldParts.flatMap { (partId, count) ->
+                if (PartCatalogue.byId(partId) == null) emptyList()
+                else (0 until count.coerceIn(0, 999)).map { i ->
+                    PartInstance(
+                        id = "part-migrated-" + partId + "-" + i,
+                        partId = partId,
+                        source = state.heldPartSources[partId] ?: "")
+                }
+            }
+        }
+        val held = instances.groupingBy { it.partId }
+            .eachCount()
+        // Evolution transition for already-complete bodies.
+        fun evolve(body: OwnMonster): OwnMonster =
+            if (!body.evolved && isComplete(body)) {
+                val name = Phase2Rules.evolutionName(body)
+                body.copy(
+                    evolved = true,
+                    evolutionName = name,
+                    history = body.history + BodyHistoryEvent(
+                        "EVOLUTION", today(),
+                        "全スロット完成。「" + name + "」に進化した",
+                        "町"))
+            } else body
+        val evolvedBodies = bodies.map(::evolve)
+        val withQuests = HuntQuestRules.ensure(
+            state.copy(huntQuests = state.huntQuests
+                .filter { it.goal > 0 }.take(HuntQuestRules.BOARD_SIZE)),
+            Random(state.questSeq * 7919L + 17L))
         return state.copy(
-            ownBodies = bodies,
+            ownBodies = evolvedBodies,
             ownPartyIds = party,
             heldParts = held,
+            heldPartInstances = instances,
             eggs = state.eggs.coerceIn(0, 999),
+            eggStepProgress = state.eggStepProgress
+                .coerceIn(0, Phase2Rules.EGG_HATCH_STEPS),
             hallOfFameBodies = hall,
             heldPartSources = state.heldPartSources
                 .filterKeys { it in held },
             sourceBattleCounts = state.sourceBattleCounts
                 .mapValues { it.value.coerceIn(0, 999999) }
-                .filterValues { it > 0 }
+                .filterValues { it > 0 },
+            huntQuests = withQuests.huntQuests,
+            questSeq = withQuests.questSeq
         )
     }
 
@@ -465,13 +516,24 @@ object OwnMonsterRules {
         } + if (body.aptitude.affinityElement == def.element) 2 else 0
         val speedGrowth = if (body.aptitude.growthType == "SWIFT")
             1 + body.level / 4 else 0
+        val affixes = body.slotAffixes.values
+            .mapNotNull(AffixCatalogue::byId)
+        val evoHp = if (body.evolved) 25 else 0
+        val evoAtk = if (body.evolved) 4 else 0
+        val evoSpeed = if (body.evolved) 2 else 0
         return OwnStats(
             maxHp = (70 + body.level * 8 + def.hpMod * 2 + hpGrowth +
-                parts.sumOf { it.hpMod }).coerceAtLeast(20),
+                parts.sumOf { it.hpMod } +
+                affixes.sumOf { it.hpMod } + evoHp)
+                .coerceAtLeast(20),
             attack = (12 + body.level * 2 + def.atkMod + atkGrowth +
-                parts.sumOf { it.atkMod }).coerceAtLeast(1),
+                parts.sumOf { it.atkMod } +
+                affixes.sumOf { it.atkMod } + evoAtk)
+                .coerceAtLeast(1),
             speed = (10 + body.level / 3 + speedGrowth +
-                parts.sumOf { it.speedMod }).coerceAtLeast(1),
+                parts.sumOf { it.speedMod } +
+                affixes.sumOf { it.speedMod } + evoSpeed)
+                .coerceAtLeast(1),
             element = def.element
         )
     }
@@ -505,31 +567,64 @@ object OwnMonsterRules {
         date: String = today()
     ): QuestState {
         val ready = ensure(state)
-        val part = PartCatalogue.byId(partId) ?: return ready
-        if ((ready.heldParts[partId] ?: 0) <= 0) return ready
+        val instance = ready.heldPartInstances
+            .firstOrNull { it.partId == partId } ?: return ready
+        return graftInstance(ready, bodyId, instance.id, date)
+    }
+
+    /** Grafts one specific held instance (its affix comes
+     *  with it). Same permanence rule as [graft]. */
+    fun graftInstance(
+        state: QuestState, bodyId: String, instanceId: String,
+        date: String = today()
+    ): QuestState {
+        val ready = ensure(state)
+        val instance = ready.heldPartInstances
+            .firstOrNull { it.id == instanceId } ?: return ready
+        val part = instance.part ?: return ready
         val body = ready.ownBodies.firstOrNull { it.id == bodyId }
             ?: return ready
         if (body.slots.containsKey(part.slot)) return ready
-        val left = (ready.heldParts[partId] ?: 0) - 1
-        val source = ready.heldPartSources[partId] ?: "入手元不明"
-        return ready.copy(
+        val source = instance.source.ifBlank {
+            ready.heldPartSources[part.id] ?: "入手元不明"
+        }
+        val affixLabel = instance.affix?.let {
+            "（接辞「" + it.prefix.removeSuffix("の") + "」）"
+        } ?: ""
+        val graftedBody = body.copy(
+            slots = body.slots + (part.slot to part.id),
+            slotAffixes = if (instance.affixId.isBlank())
+                body.slotAffixes
+            else body.slotAffixes + (part.slot to instance.affixId),
+            history = body.history + BodyHistoryEvent(
+                "GRAFT", date,
+                part.slot.label + "に「" + instance.displayName +
+                    "」を継ぎ足した" + affixLabel +
+                    "（" + source + "）",
+                "町"))
+        val finalBody = if (isComplete(graftedBody) &&
+            !graftedBody.evolved) {
+            val name = Phase2Rules.evolutionName(graftedBody)
+            graftedBody.copy(
+                evolved = true,
+                evolutionName = name,
+                history = graftedBody.history + BodyHistoryEvent(
+                    "EVOLUTION", date,
+                    "全スロット完成。「" + name + "」に進化した",
+                    "町"))
+        } else graftedBody
+        val remaining = ready.heldPartInstances
+            .filter { it.id != instance.id }
+        return ensure(ready.copy(
             ownBodies = ready.ownBodies.map {
-                if (it.id == bodyId) it.copy(
-                    slots = it.slots + (part.slot to partId),
-                    history = it.history + BodyHistoryEvent(
-                        "GRAFT", date,
-                        part.slot.label + "に「" + part.name +
-                            "」を継ぎ足した（" + source + "）",
-                        "町"))
-                else it
+                if (it.id == bodyId) finalBody else it
             },
-            heldParts = if (left > 0)
-                ready.heldParts + (partId to left)
-            else ready.heldParts - partId,
-            heldPartSources = if (left > 0)
-                ready.heldPartSources
-            else ready.heldPartSources - partId
-        )
+            heldPartInstances = remaining,
+            // Keep counts in sync so ensure() does not
+            // "migrate" the grafted part back into existence.
+            heldParts = remaining.groupingBy { it.partId }
+                .eachCount()
+        ))
     }
 
     fun rename(state: QuestState, bodyId: String, name: String):
@@ -622,14 +717,20 @@ object OwnMonsterRules {
             proficiencyUses(body, part.id))
         val affinity = if (body.aptitude.affinityElement ==
             part.element) 1.15 else 1.0
+        val affixMult = body.slotAffixes[part.slot]
+            ?.let(AffixCatalogue::byId)?.skillMultiplier ?: 1.0
         return part.skill.multiplier *
-            (1.0 + (level - 1) * 0.05) * affinity
+            (1.0 + (level - 1) * 0.05) * affinity * affixMult
     }
 
-    fun recordSkillUse(body: OwnMonster, partId: String): OwnMonster =
-        body.copy(proficiency = body.proficiency +
-            (partId to (proficiencyUses(body, partId) + 1)
+    fun recordSkillUse(body: OwnMonster, partId: String): OwnMonster {
+        val slot = PartCatalogue.byId(partId)?.slot
+        val bonus = slot?.let { body.slotAffixes[it] }
+            ?.let(AffixCatalogue::byId)?.proficiencyBonus ?: 0
+        return body.copy(proficiency = body.proficiency +
+            (partId to (proficiencyUses(body, partId) + 1 + bonus)
                 .coerceAtMost(9999)))
+    }
 
     fun isComplete(body: OwnMonster): Boolean =
         BodySlot.entries.all { body.slots.containsKey(it) }

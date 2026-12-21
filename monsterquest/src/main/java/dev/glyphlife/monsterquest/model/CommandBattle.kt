@@ -67,7 +67,11 @@ data class CommandBattle(
     val commands: Map<String, BattleCommand> = emptyMap(),
     val round: Int = 1,
     val boss: Boolean = false,
-    val log: List<String> = emptyList()
+    val log: List<String> = emptyList(),
+    /** Phase 2: place-lord battle (idea 6). */
+    val lord: Boolean = false,
+    /** Phase 2: enemy-source counter key for this battle. */
+    val sourceKey: String = ""
 ) {
     val ownActors: List<BattleActor>
         get() = actors.filter { it.side == "OWN" }
@@ -219,9 +223,17 @@ object CommandBattleRules {
             ownBodies = before.ownBodies,
             ownPartyIds = before.ownPartyIds,
             heldParts = before.heldParts,
+            heldPartInstances = before.heldPartInstances,
             hallOfFameBodies = before.hallOfFameBodies,
             heldPartSources = before.heldPartSources,
-            sourceBattleCounts = before.sourceBattleCounts
+            sourceBattleCounts = before.sourceBattleCounts,
+            enemySourceHash = before.enemySourceHash,
+            enemySourceKind = before.enemySourceKind,
+            enemySourceSinceDay = before.enemySourceSinceDay,
+            enemySourceRandom = before.enemySourceRandom,
+            huntQuests = before.huntQuests,
+            questSeq = before.questSeq,
+            eggStepProgress = before.eggStepProgress
         )
 
         // Eggs picked up from the floor go to the egg count,
@@ -286,11 +298,28 @@ object CommandBattleRules {
             return next.copy(dungeonRun = run.copy(
                 encounterGrace = run.encounterGrace - 1))
         }
+        // Eggs hatch by walking (Phase 2 stretch): every
+        // dungeon step warms the egg; at the threshold one
+        // egg hatches on the spot. Instant town hatching
+        // remains available too.
+        if (next.eggs > 0) {
+            val progress = next.eggStepProgress + 1
+            next = if (progress >= Phase2Rules.EGG_HATCH_STEPS) {
+                val hatched = OwnMonsterRules.hatchEgg(
+                    next.copy(eggStepProgress = 0), rng)
+                hatched.copy(dungeonRun = say(hatched.dungeonRun,
+                    "歩いているうちに卵が孵化した！"))
+            } else next.copy(eggStepProgress = progress)
+            run = next.dungeonRun
+        }
         val onEvent = run.event?.let {
             !it.done && it.x == run.px && it.y == run.py
         } == true
         if (!onEvent && rng.nextInt(100) < ENCOUNTER_PERCENT) {
-            return startEncounter(next, rng)
+            val today = java.time.LocalDate.now().toEpochDay()
+            return if (EnemySourceRules.lordReady(next, today))
+                startLordBattle(next, rng)
+            else startEncounter(next, rng)
         }
         return next
     }
@@ -378,7 +407,8 @@ object CommandBattleRules {
 
     private fun makeEnemy(
         def: SpeciesDef, depth: Int, rng: Random,
-        boss: Boolean = false, finalBoss: Boolean = false
+        boss: Boolean = false, finalBoss: Boolean = false,
+        strengthPercent: Int = 100
     ): WildMonster {
         val rare = !boss && rng.nextInt(100) < DungeonRules.RARE_PERCENT
         val hp = when {
@@ -397,9 +427,10 @@ object CommandBattleRules {
                 rng.nextInt(1_000_000_000).toString(),
             species = def.name,
             element = def.element,
-            maxHp = if (rare) (hp * 1.2).toInt() else hp,
-            attack = if (rare) (atk * 1.2).toInt().coerceAtLeast(1)
-                else atk,
+            maxHp = ((if (rare) hp * 1.2 else hp.toDouble()) *
+                strengthPercent / 100).toInt().coerceAtLeast(1),
+            attack = ((if (rare) atk * 1.2 else atk.toDouble()) *
+                strengthPercent / 100).toInt().coerceAtLeast(1),
             bodyType = def.body.name,
             designSeed = "forge-v1",
             isBoss = boss,
@@ -440,9 +471,14 @@ object CommandBattleRules {
             in 45..79 -> 2
             else -> 3
         }
+        val today = java.time.LocalDate.now().toEpochDay()
+        val info = EnemySourceRules.info(state, today)
         return (0 until count).map {
-            makeEnemy(SpeciesCatalog.random(rng, run.area),
-                run.depth, rng)
+            makeEnemy(
+                EnemySourceRules.pickSpecies(
+                    state, run.area, rng, today),
+                run.depth, rng,
+                strengthPercent = info.strengthPercent)
         }
     }
 
@@ -459,9 +495,35 @@ object CommandBattleRules {
             bossOverride = bossOverride),
         boss = true, rng = rng)
 
+    /**
+     * Place lord (idea 6): after [EnemySourceRules.LORD_WINS]
+     * victories at one source, the next encounter is the
+     * strengthened lord of that place — a named variant of a
+     * coherent species wearing random parts like a boss.
+     * Victory guarantees an egg plus a worn part and resets
+     * the source counter.
+     */
+    fun startLordBattle(
+        state: QuestState, rng: Random = Random.Default
+    ): QuestState {
+        val run = state.dungeonRun
+        val today = java.time.LocalDate.now().toEpochDay()
+        val def = EnemySourceRules.pickSpecies(
+            state, run.area, rng, today)
+        val base = makeEnemy(def, run.depth + 3, rng,
+            boss = true,
+            strengthPercent = EnemySourceRules
+                .info(state, today).strengthPercent)
+        val lord = base.copy(
+            maxHp = (base.maxHp * 1.6).toInt(),
+            attack = (base.attack * 1.3).toInt().coerceAtLeast(1))
+        return startBattle(state, listOf(lord), boss = true,
+            rng = rng, lord = true)
+    }
+
     fun startBattle(
         state: QuestState, foes: List<WildMonster>, boss: Boolean,
-        rng: Random = Random.Default
+        rng: Random = Random.Default, lord: Boolean = false
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
         val run = ready.dungeonRun
@@ -493,7 +555,8 @@ object CommandBattleRules {
                 if (foe.isBoss) 2 else 0).coerceAtLeast(1)
             BattleActor(
                 id = "enemy-" + foe.id,
-                name = foe.species,
+                name = if (lord && foe.isBoss)
+                    foe.species + "の主" else foe.species,
                 species = foe.species,
                 element = foe.element,
                 hp = foe.maxHp,
@@ -533,7 +596,10 @@ object CommandBattleRules {
         val battle = CommandBattle(
             actors = own + enemies,
             boss = boss,
-            log = listOf(intro)
+            log = listOf(intro),
+            lord = lord,
+            sourceKey = EnemySourceRules.sourceKey(
+                ready, java.time.LocalDate.now().toEpochDay())
         )
         val nextRun = syncParty(ready, run.copy(
             enemies = emptyList(),
@@ -785,7 +851,18 @@ object CommandBattleRules {
                 rng, canStatus = true,
                 attackerHpFrac = currentAttacker.hp.toDouble() /
                     currentAttacker.maxHp)
-            val dealt = damage(currentTarget, hit.dmg,
+            // Resist affix: -20% from the matching element.
+            val resisted = if (currentTarget.side == "OWN") {
+                val body = next.ownBodies.firstOrNull {
+                    it.id == currentTarget.bodyId
+                }
+                val hasResist = body?.slotAffixes?.values
+                    ?.mapNotNull(AffixCatalogue::byId)
+                    ?.any { it.resistElement == element } == true
+                if (hasResist) (hit.dmg * 0.8).toInt()
+                    .coerceAtLeast(1) else hit.dmg
+            } else hit.dmg
+            val dealt = damage(currentTarget, resisted,
                 currentAttacker, breakPartId)
             val after = actor(currentTarget.id)
             if (after != null && after.alive) {
@@ -1119,6 +1196,14 @@ object CommandBattleRules {
         }
         val drops = mutableListOf<PartDef>()
         val dropSources = mutableMapOf<String, String>()
+        // Fortune affixes + place drop bonus (Phase 2).
+        val today = java.time.LocalDate.now().toEpochDay()
+        val dropBonus = (OwnMonsterRules.party(next)
+            .flatMap { it.slotAffixes.values }
+            .mapNotNull(AffixCatalogue::byId)
+            .sumOf { it.dropBonusPercent } +
+            EnemySourceRules.info(next, today)
+                .dropBonusPercent).coerceAtMost(20)
         val areaLabel = when (next.dungeonRun.area) {
             "forest" -> "もり"
             "ocean" -> "うみ"
@@ -1144,7 +1229,8 @@ object CommandBattleRules {
                         worn[rng.nextInt(worn.size)]
                     else -> PartCatalogue.rollBossParts(rng).first()
                 }, enemy)
-                if (enemy.species ==
+                if (battle.lord ||
+                    enemy.species ==
                     SpeciesCatalog.FINAL_BOSS.name ||
                     rng.nextInt(100) < 35) eggGain++
             } else {
@@ -1157,7 +1243,9 @@ object CommandBattleRules {
                             recordDrop(part, enemy)
                     }
                 } else {
-                    PartCatalogue.rollDrop(enemy.species, rng)
+                    PartCatalogue.rollDrop(enemy.species, rng,
+                        percent = PartCatalogue.DROP_PERCENT +
+                            dropBonus)
                         ?.let { recordDrop(it, enemy) }
                 }
                 if (rng.nextInt(100) < 1) eggGain++
@@ -1202,6 +1290,16 @@ object CommandBattleRules {
         for (drop in drops) {
             held[drop.id] = (held[drop.id] ?: 0) + 1
         }
+        val dropInstances = drops.map { drop ->
+            PartInstance(
+                id = "part-" + java.util.UUID.randomUUID(),
+                partId = drop.id,
+                affixId = AffixCatalogue.roll(drop.rarity, rng),
+                source = dropSources[drop.id] ?: "")
+        }
+        val affixNote = dropInstances
+            .filter { it.affix != null }
+            .joinToString("・") { it.displayName }
         var dexKills = next.dexKills
         for (enemy in enemies) {
             dexKills = dexKills + (enemy.species to
@@ -1210,7 +1308,9 @@ object CommandBattleRules {
         val rewardText = "勝利！ +" + gold + "G 経験値+" + xp +
             if (drops.isNotEmpty())
                 " パーツ「" + drops.joinToString("・") { it.name } +
-                    "」を手に入れた！"
+                    "」を手に入れた！" +
+                    if (affixNote.isNotBlank())
+                        " 接辞付き: " + affixNote else ""
             else ""
         log += rewardText
         if (eggGain > 0) log += "素体の卵を手に入れた！"
@@ -1228,12 +1328,18 @@ object CommandBattleRules {
                 fx = bossFx,
                 motions = motions
             ), hp)
-        val sourceKey = next.dungeonRun.area
+        val sourceKey = battle.sourceKey.ifBlank {
+            EnemySourceRules.sourceKey(next, today)
+        }
         next = next.copy(
             ownBodies = grownBodies,
             heldParts = held,
+            heldPartInstances = next.heldPartInstances +
+                dropInstances,
             heldPartSources = next.heldPartSources + dropSources,
-            sourceBattleCounts = next.sourceBattleCounts +
+            sourceBattleCounts = if (battle.lord)
+                next.sourceBattleCounts + (sourceKey to 0)
+            else next.sourceBattleCounts +
                 (sourceKey to
                     (next.sourceBattleCounts[sourceKey] ?: 0) + 1),
             eggs = (next.eggs + eggGain).coerceAtMost(999),
@@ -1245,6 +1351,15 @@ object CommandBattleRules {
                 gold = (next.tapRun.gold + gold).coerceAtMost(999999)),
             dungeonRun = say(run, rewardText)
         )
+        next = HuntQuestRules.recordVictory(
+            next,
+            speciesKilled = enemies.map { it.species },
+            bossKills = enemies.count { it.isBoss },
+            partBreaks = enemies.sumOf { it.brokenPartIds.size })
+        if (battle.lord) {
+            next = next.copy(dungeonRun = say(next.dungeonRun,
+                "場所の主を倒した！ 素体の卵を手に入れた！"))
+        }
         return DungeonRules.checkAchievements(next)
     }
 }

@@ -63,7 +63,8 @@ private val DText = Color(0xFFF5F5F5)
 private val DMuted = Color(0xFF8A8A8A)
 
 private enum class TownPanel {
-    NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO
+    NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO,
+    QUESTS
 }
 
 /** A one-shot particle effect playing over a dungeon cell. */
@@ -388,6 +389,34 @@ private fun TownHome(
             (state.maxDepthByArea["ocean"] ?: 0) + "F　かざん B" +
             (state.maxDepthByArea["volcano"] ?: 0) + "F",
             color = DMuted, style = MaterialTheme.typography.labelMedium)
+        // Phase 2: local enemy family from WiFi hash. Only the
+        // family label is shown; raw SSID is never displayed.
+        val enemySource = rememberEnemySource(state, onState)
+        Spacer(Modifier.height(4.dp))
+        Text("この場所の敵系統: " + enemySource.info.label +
+            if (enemySource.info.deterministic)
+                "（" + enemySource.info.familySpecies
+                    .joinToString("・") + "）" +
+                    "　場所の主まで " + enemySource.lordProgress +
+                    "/" + EnemySourceRules.LORD_WINS + "勝"
+            else "（場所で系統が決まらない状態）",
+            color = Color(0xFFFFC107),
+            style = MaterialTheme.typography.labelMedium)
+        if (!enemySource.permissionGranted) {
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = enemySource.requestPermission,
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF262626),
+                    contentColor = Color.White)
+            ) {
+                Text("WiFiで敵系統を決める（位置情報の許可）")
+            }
+            Text("SSIDは端末内でハッシュ化するだけで、保存も送信もしない。許可しなくても遊べる。",
+                color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
+        }
         Spacer(Modifier.height(14.dp))
         if (panel != TownPanel.NONE) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -407,6 +436,7 @@ private fun TownHome(
                     TownPanel.DEX -> "図鑑"
                     TownPanel.RECORDS -> "記録"
                     TownPanel.HOWTO -> "遊び方"
+                    TownPanel.QUESTS -> "狩猟依頼"
                     TownPanel.NONE -> ""
                 }, color = DText,
                     style = MaterialTheme.typography.titleMedium)
@@ -451,7 +481,8 @@ private fun TownHome(
             ShortcutCard("07", "図鑑", "発見・仲間リスト", false,
                 Modifier.weight(1f)) { panel = TownPanel.DEX }
             Spacer(Modifier.width(10.dp))
-            Spacer(Modifier.weight(1f))
+            ShortcutCard("08", "狩猟依頼", "クエストボード", false,
+                Modifier.weight(1f)) { panel = TownPanel.QUESTS }
         }
         }
         Spacer(Modifier.height(16.dp))
@@ -468,6 +499,7 @@ private fun TownHome(
             TownPanel.DEX -> DexPanel(state, store, revision)
             TownPanel.RECORDS -> RecordsPanel(state)
             TownPanel.HOWTO -> HowToPanel()
+            TownPanel.QUESTS -> QuestBoardPanel(state, onState)
         }
     }
 }
@@ -691,7 +723,14 @@ private fun HowToPanel() {
             "パーツスキルを使うほど熟練度が上がり、威力が伸びる",
             "自モンスター画面で履歴書（孵化・継ぎ足し・ボス撃破）が見られる",
             "6スロット全部埋まった体は殿堂入りできる。次の卵はその素質（成長タイプなど）を継承する",
-            "構成コードで自分の体の構成を共有できる。コードを貼ると他人の構成を見られる（閲覧のみ）"
+            "構成コードで自分の体の構成を共有できる。コードを貼ると他人の構成を見られる（閲覧のみ）",
+            "敵系統: 接続中のWiFiで、この場所に出やすい敵の系統が決まる。SSIDは端末内でハッシュ化するだけで保存も送信もしない。同じWiFiに1週間い続けるとランダム生成に切り替わる。許可がなくても遊べる",
+            "場所の主: 同じ場所で10勝すると、次のエンカウントで強化された「場所の主」が現れる。倒すと素体の卵と着けているパーツが手に入る",
+            "接辞: ドロップしたパーツには「剛力の」「幸運の」などの接辞が付くことがある。継ぎ足すとその効果も永久に付く",
+            "パーツ合成: 自モンスター画面で所持パーツ2つを選んで合成すると、新しいパーツになる。レア度が上がることも、接辞を引き継ぐこともある",
+            "狩猟依頼: 町のクエストボードの依頼（指定種討伐・ボス討伐・部位破壊）を達成すると、金・卵・パーツがもらえる",
+            "卵はダンジョンを歩くことでも孵化が進む。町で即孵化もできる",
+            "6スロット全部埋まった体は「進化」して称号と能力ボーナスを得る"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -701,6 +740,47 @@ private fun HowToPanel() {
     }
 }
 
+
+@Composable
+private fun QuestBoardPanel(
+    state: QuestState, onState: (QuestState) -> Unit
+) {
+    val ready = remember(state) { OwnMonsterRules.ensure(state) }
+    Column {
+        PanelHeader("08", "狩猟依頼")
+        Text("依頼を達成したら報酬を受け取ろう。受け取ると新しい依頼が貼られる。",
+            color = DMuted, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+        for (quest in ready.huntQuests) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(quest.title, color = DText,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("進捗 " + quest.progress + "/" + quest.goal +
+                        "　報酬: " + quest.rewardLabel,
+                        color = if (quest.complete)
+                            Color(0xFFFFC107) else DMuted,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                Button(
+                    onClick = {
+                        onState(HuntQuestRules.claim(
+                            ready, quest.id, kotlin.random.Random))
+                    },
+                    enabled = quest.complete,
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DRed,
+                        contentColor = Color.White)
+                ) { Text("受け取る") }
+            }
+        }
+    }
+}
 
 @Composable
 private fun OwnMonsterPanel(
@@ -746,6 +826,12 @@ private fun OwnMonsterPanel(
             colors = ButtonDefaults.buttonColors(
                 containerColor = DRed, contentColor = Color.White)
         ) { Text("卵を孵化させる（残り" + ready.eggs + "個）") }
+        if (ready.eggs > 0) {
+            Text("歩行孵化: " + ready.eggStepProgress + "/" +
+                Phase2Rules.EGG_HATCH_STEPS + "歩（ダンジョンを歩くと進む）",
+                color = DMuted,
+                style = MaterialTheme.typography.labelSmall)
+        }
         Spacer(Modifier.height(12.dp))
         Text("素体一覧", color = DText, fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.titleSmall)
@@ -772,7 +858,10 @@ private fun OwnMonsterPanel(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(body.name + "（" + body.baseSpecies + "） Lv" +
-                        body.level, color = DText,
+                        body.level +
+                        if (body.evolved)
+                            " ★進化「" + body.evolutionName + "」"
+                        else "", color = DText,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.bodyMedium)
                     Text(stats.element + "属性 HP" + stats.maxHp +
@@ -857,10 +946,14 @@ private fun OwnMonsterPanel(
                 style = MaterialTheme.typography.bodyMedium)
             for (slot in BodySlot.entries) {
                 val part = selected.partAt(slot)
+                val affix = selected.slotAffixes[slot]
+                    ?.let(AffixCatalogue::byId)
                 Text("[" + slot.icon + "] " + slot.label + ": " +
                     if (part == null) "空き"
-                    else part.name + " " + part.rarityLabel + "（" +
+                    else (affix?.prefix ?: "") + part.name + " " +
+                        part.rarityLabel + "（" +
                         part.element + "・" + part.skill.name +
+                        (affix?.let { "・接辞:" + it.desc } ?: "") +
                         "・熟練Lv" + OwnMonsterRules
                             .proficiencyLevel(OwnMonsterRules
                                 .proficiencyUses(selected, part.id)) +
@@ -928,34 +1021,60 @@ private fun OwnMonsterPanel(
         Spacer(Modifier.height(12.dp))
         Text("所持パーツ", color = DText, fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.titleSmall)
-        if (ready.heldParts.isEmpty()) {
+        Text("合成素材を2つ選ぶとパーツ合成ができる（素材は消費される）。",
+            color = DMuted, style = MaterialTheme.typography.labelSmall)
+        var synthSelection by remember {
+            mutableStateOf<Set<String>>(emptySet())
+        }
+        var synthMessage by remember { mutableStateOf("") }
+        if (ready.heldPartInstances.isEmpty()) {
             Text("まだない。バトルで敵を倒すと低確率で落ちる。ボスは着けているパーツを1つ落とす。",
                 color = DMuted,
                 style = MaterialTheme.typography.bodySmall)
         }
-        for (part in PartCatalogue.all) {
-            val count = ready.heldParts[part.id] ?: 0
-            if (count <= 0) continue
+        for (instance in ready.heldPartInstances) {
+            val part = instance.part ?: continue
+            val chosen = instance.id in synthSelection
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("[" + part.slot.icon + "] " + part.name + " " +
-                        part.rarityLabel + " x" + count,
-                        color = DText,
+                    Text("[" + part.slot.icon + "] " +
+                        instance.displayName + " " + part.rarityLabel,
+                        color = if (instance.affix != null)
+                            Color(0xFFFFC107) else DText,
                         style = MaterialTheme.typography.bodyMedium)
                     Text(part.slot.label + "・" + part.element +
-                        "属性・スキル「" + part.skill.name + "」・" +
-                        (ready.heldPartSources[part.id]
-                            ?: (part.donorSpecies + "から")),
+                        "属性・スキル「" + part.skill.name + "」" +
+                        (instance.affix?.let {
+                            "・接辞:" + it.desc
+                        } ?: "") + "・" +
+                        instance.source.ifBlank {
+                            part.donorSpecies + "から"
+                        },
                         color = DMuted,
                         style = MaterialTheme.typography.labelSmall)
                 }
                 Button(
                     onClick = {
+                        synthSelection = if (chosen)
+                            synthSelection - instance.id
+                        else if (synthSelection.size < 2)
+                            synthSelection + instance.id
+                        else synthSelection
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (chosen)
+                            Color(0xFF8A6D00) else Color(0xFF262626),
+                        contentColor = Color.White)
+                ) { Text(if (chosen) "素材✓" else "素材") }
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = {
                         if (selected != null)
-                            pendingGraft = selected.id to part.id
+                            pendingGraft = selected.id to instance.id
                     },
                     enabled = selected != null &&
                         selected.partAt(part.slot) == null,
@@ -968,6 +1087,29 @@ private fun OwnMonsterPanel(
                         "継ぎ足す" else "固定済み")
                 }
             }
+        }
+        if (synthSelection.size == 2) {
+            val ids = synthSelection.toList()
+            Button(
+                onClick = {
+                    val (next, created) = Phase2Rules.synthesize(
+                        ready, ids[0], ids[1], kotlin.random.Random)
+                    synthMessage = if (created != null)
+                        "合成成功！ 「" + created.displayName +
+                            "」ができた" else "合成できなかった"
+                    synthSelection = emptySet()
+                    onState(next)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF8A6D00),
+                    contentColor = Color.White)
+            ) { Text("選んだ2つを合成する") }
+        }
+        if (synthMessage.isNotBlank()) {
+            Text(synthMessage, color = Color(0xFFFFC107),
+                style = MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(12.dp))
         Text("殿堂入り", color = DText,
@@ -1047,24 +1189,29 @@ private fun OwnMonsterPanel(
             }
         }
     }
-    pendingGraft?.let { (bodyId, partId) ->
+    pendingGraft?.let { (bodyId, instanceId) ->
         val body = ready.ownBodies.firstOrNull { it.id == bodyId }
-        val part = PartCatalogue.byId(partId)
-        if (body != null && part != null) {
+        val instance = ready.heldPartInstances
+            .firstOrNull { it.id == instanceId }
+        val part = instance?.part
+        if (body != null && part != null && instance != null) {
             AlertDialog(
                 onDismissRequest = { pendingGraft = null },
                 title = { Text("永久に継ぎ足しますか？") },
                 text = {
                     Text(body.name + "の" + part.slot.label + "に「" +
-                        part.name + "」を継ぎ足します。" +
-                        "スキル「" + part.skill.name + "」が使えるように" +
-                        "なりますが、二度と外したり付け替えたり" +
-                        "できません。")
+                        instance.displayName + "」を継ぎ足します。" +
+                        "スキル「" + part.skill.name + "」" +
+                        (instance.affix?.let {
+                            "と接辞効果（" + it.desc + "）"
+                        } ?: "") +
+                        "が使えるようになりますが、二度と外したり" +
+                        "付け替えたりできません。")
                 },
                 confirmButton = {
                     Button(onClick = {
-                        onState(OwnMonsterRules.graft(
-                            ready, bodyId, partId))
+                        onState(OwnMonsterRules.graftInstance(
+                            ready, bodyId, instanceId))
                         pendingGraft = null
                     }) { Text("継ぎ足す") }
                 },

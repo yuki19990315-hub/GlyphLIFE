@@ -399,7 +399,8 @@ class RedesignPhase1Test {
             it.kind == "BOSS_DEFEAT"
         })
         // Place-lord hook: the win was counted per source.
-        assertEquals(1, run.sourceBattleCounts["cave"])
+        // Phase 2 keys are "src:<hash>" or "area:<area>".
+        assertEquals(1, run.sourceBattleCounts["area:cave"])
     }
 
     @Test
