@@ -122,7 +122,7 @@ class DotomataArtTest {
     }
 
     @Test
-    fun renderPathUsesDotomataAndMirrors() {
+    fun renderPathUsesEnemyArtAndMirrors() {
         val sample = listOf("スライム", "ネコ", "トラ", "イヌ",
             "つるぎ", "まほうのホウキ", "ゴーレムキング", "深淵の王")
         for (sp in sample) {
@@ -142,7 +142,7 @@ class DotomataArtTest {
             val f0 = HandArt.renderDotomataFrame(m, SpriteDir.DOWN, 0)
             assertTrue(f0 != null)
             assertTrue(f0!!.pixels().contentEquals(
-                DotomataArt.pixels(sp, "idle", 0)))
+                EnemyArt.pixels(sp, "idle", 0)))
             val f1 = HandArt.renderDotomataFrame(m, SpriteDir.DOWN, 1)
             assertTrue(f1 != null)
             assertNotEquals(f0.pixels().toList(), f1!!.pixels().toList())
@@ -151,7 +151,7 @@ class DotomataArtTest {
                 m, SpriteDir.DOWN, 3, "attack")
             assertTrue(atk != null)
             assertTrue(atk!!.pixels().contentEquals(
-                DotomataArt.pixels(sp, "attack", 3)))
+                EnemyArt.pixels(sp, "attack", 3)))
         }
         // Unknown species have no dotomata frames.
         assertTrue(HandArt.renderDotomataFrame(

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import dev.glyphlife.monsterquest.pixel.DotomataArt
+import dev.glyphlife.monsterquest.pixel.EnemyArt
 import dev.glyphlife.monsterquest.pixel.DungeonLight
 import dev.glyphlife.monsterquest.pixel.DungeonTiles
 import dev.glyphlife.monsterquest.pixel.ItemArt
@@ -94,7 +95,8 @@ private fun motionFrameMs(speed: Int = 0): Long =
     if (speed == 1) 50L else 100L
 
 private fun motionDurationMs(m: ActiveMotion, speed: Int = 0): Long {
-    val frames = DotomataArt.frameCount(m.species, m.motion)
+    val frames = maxOf(EnemyArt.frameCount(m.species, m.motion),
+        DotomataArt.frameCount(m.species, m.motion))
     return maxOf(frames * motionFrameMs(speed),
         if (m.motion == DungeonRules.MOTION_DOWN) 500L else 300L) /
         if (speed == 1) 2 else 1
@@ -1558,9 +1560,11 @@ private fun DungeonField(
     fun motionAt(x: Int, y: Int): ActiveMotion? =
         activeMotions.lastOrNull { it.x == x && it.y == y &&
             (y == 10 ||
-                DotomataArt.frameCount(it.species, it.motion) > 0) }
+                (EnemyArt.frameCount(it.species, it.motion) > 0 ||
+                DotomataArt.frameCount(it.species, it.motion) > 0)) }
     fun motionFrame(m: ActiveMotion): Int {
-        val n = DotomataArt.frameCount(m.species, m.motion)
+        val n = maxOf(EnemyArt.frameCount(m.species, m.motion),
+            DotomataArt.frameCount(m.species, m.motion))
         if (n <= 0) return 0
         return ((motionNow - m.startMs) /
             motionFrameMs(state.battleSpeed))
