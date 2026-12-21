@@ -123,7 +123,16 @@ data class CommandBattle(
      *  move; decides cancellation (Phase 4 telegraph). */
     val chargeBrokenPartIds: Set<String> = emptySet(),
     /** Weakness chain count reached last round (display). */
-    val lastChainCount: Int = 0
+    val lastChainCount: Int = 0,
+    /** Phase 4b preemptive strike: "" / "PLAYER" / "ENEMY".
+     *  The ambushed side skips round 1. */
+    val preemptive: String = "",
+    /** Phase 4b symbol this battle came from (removed on
+     *  victory, kept on flee). */
+    val symbolId: String = "",
+    val symbolKind: String = "",
+    /** Victory drops the vault key (carrier symbol). */
+    val keyDrop: Boolean = false
 ) {
     val ownActors: List<BattleActor>
         get() = actors.filter { it.side == "OWN" }
@@ -134,7 +143,9 @@ data class CommandBattle(
 }
 
 object CommandBattleRules {
-    const val ENCOUNTER_PERCENT = 12
+    /** Phase 4b: random encounters are gone — visible symbols
+     *  are the encounter system. Kept at 0 for compatibility. */
+    const val ENCOUNTER_PERCENT = 0
     const val FLEE_PERCENT = 65
 
     // ---------------------------------------------------------- party/run sync
@@ -202,7 +213,11 @@ object CommandBattleRules {
         if (OwnMonsterRules.party(ready).isEmpty()) return ready
         val legacy = DungeonRules.start(ready, rng, area)
         val hp = fullPartyHp(ready)
-        val run = syncParty(ready, legacy.dungeonRun.copy(
+        val decorated = Phase4DungeonRules.decorate(
+            ready, legacy.dungeonRun.copy(
+                diveGold = 0, diveItems = emptyList()),
+            legacy.dungeonRun.enemies, rng)
+        val run = syncParty(ready, decorated.copy(
             enemies = emptyList(),
             fields = emptyList(),
             floorKind = normalizeFloorKind(legacy.dungeonRun.floorKind),
@@ -211,9 +226,13 @@ object CommandBattleRules {
             bossClearedDepth = 0,
             attackBonus = 0
         ), hp)
+        val entryNote = Phase4DungeonRules.floorNotes(run)
         val cleanRun = run.copy(
-            message = normalizeMessage(run.message),
-            log = run.log.map(::normalizeMessage))
+            message = normalizeMessage(run.message) + entryNote,
+            log = run.log.map(::normalizeMessage)
+                .let { if (entryNote.isEmpty()) it
+                    else it + (normalizeMessage(run.message) +
+                        entryNote) })
         return legacy.copy(
             ownBodies = ready.ownBodies,
             ownPartyIds = ready.ownPartyIds,
@@ -236,10 +255,14 @@ object CommandBattleRules {
         .replace("。毒沼フロアだ！", "")
 
     /**
-     * One exploration step. Movement, stairs, traps, altars,
-     * items and events reuse the existing floor logic, but no
-     * enemy acts on the grid: battles happen only through
-     * random encounters and boss-floor entry.
+     * One exploration step (Phase 4b symbol encounters).
+     * Stepping onto a symbol starts its battle — from directly
+     * behind it is a player preemptive strike. Otherwise legacy
+     * floor logic resolves movement/stairs/traps/items/events,
+     * then symbols move (chase in sight, wander otherwise) and
+     * a symbol stepping onto the player starts a battle, an
+     * enemy preemptive strike when it catches the player from
+     * behind. No random encounters.
      */
     fun exploreStep(
         state: QuestState, dx: Int, dy: Int,
@@ -248,12 +271,110 @@ object CommandBattleRules {
         val before = OwnMonsterRules.ensure(state)
         val runBefore = before.dungeonRun
         if (!runBefore.active || runBefore.battle != null) return before
+        if ((dx == 0 && dy == 0) || (dx != 0 && dy != 0)) return before
+        val tx = runBefore.px + dx; val ty = runBefore.py + dy
+        val faced = runBefore.copy(faceX = dx, faceY = dy)
+
+        // Contact: player steps onto a symbol.
+        val symbol = runBefore.symbols.firstOrNull {
+            it.x == tx && it.y == ty
+        }
+        if (symbol != null) {
+            val behind = runBefore.px == symbol.x - symbol.faceX &&
+                runBefore.py == symbol.y - symbol.faceY
+            val staged = before.copy(dungeonRun = faced)
+            return startSymbolBattle(staged, symbol,
+                if (behind) "PLAYER" else "", rng)
+        }
+
+        // Breakable wall: claw/hammer-class part grafted on a
+        // party body opens it (never a required route).
+        if (Phase4DungeonRules.code(tx, ty) in runBefore.breakables &&
+            runBefore.grid[ty][tx] == '#') {
+            if (!Phase4DungeonRules.partyHasBreakPart(before)) {
+                return before.copy(dungeonRun = say(faced,
+                    "ひび割れた壁だ。爪やハンマーのパーツがあれば壊せそう…"))
+            }
+            val grid = runBefore.grid.mapIndexed { y, row ->
+                if (y != ty) row else row.replaceRange(tx, tx + 1, ".")
+            }
+            val opened = faced.copy(
+                grid = grid,
+                breakables = runBefore.breakables -
+                    Phase4DungeonRules.code(tx, ty))
+            var next = before.copy(dungeonRun = say(opened,
+                "壁を壊した！ 近道が開けた"))
+            next = afterPlayerTurn(before, next, rng,
+                moved = false, depthChanged = false)
+            return next
+        }
+
+        // Locked vault: key opens it for good loot; without the
+        // key the tile blocks. Opening then steps onto the tile
+        // through the normal flow below.
+        var vaultGold = 0
+        var preState = before
+        val vault = runBefore.vault
+        if (vault != null && !vault.opened &&
+            vault.x == tx && vault.y == ty) {
+            if (DungeonRules.VAULT_KEY_KIND !in before.bagItems) {
+                return before.copy(dungeonRun = say(faced,
+                    "鍵付き宝物庫だ。宝物庫の鍵が要る"))
+            }
+            vaultGold = 120 + runBefore.depth * 25
+            val partPool = PartCatalogue.all.filter { it.rarity >= 2 }
+                .ifEmpty { PartCatalogue.all }
+            val part = partPool[rng.nextInt(partPool.size)]
+            val instance = PartInstance(
+                id = "part-" + java.util.UUID.randomUUID(),
+                partId = part.id,
+                affixId = AffixCatalogue.roll(part.rarity, rng,
+                    bonusPercent = 40).ifBlank {
+                    AffixCatalogue.all[
+                        rng.nextInt(AffixCatalogue.all.size)].id
+                },
+                source = "宝物庫（B" + runBefore.depth + "F）")
+            val held = before.heldParts.toMutableMap()
+            held[part.id] = (held[part.id] ?: 0) + 1
+            val bag = before.bagItems.toMutableList()
+                .apply { remove(DungeonRules.VAULT_KEY_KIND) }
+            val lootItem = if (rng.nextBoolean()) "POWER"
+                else DungeonRules.RETURN_KIND
+            if (bag.size < DungeonRules.BAG_CAP) bag += lootItem
+            preState = before.copy(
+                bagItems = bag,
+                heldParts = held,
+                heldPartInstances = before.heldPartInstances + instance,
+                heldPartSources = before.heldPartSources +
+                    (part.id to instance.source),
+                tapRun = before.tapRun.copy(gold =
+                    (before.tapRun.gold + vaultGold)
+                        .coerceAtMost(999999)),
+                dungeonRun = faced.copy(
+                    vault = vault.copy(opened = true)))
+            preState = preState.copy(dungeonRun = say(
+                preState.dungeonRun,
+                "宝物庫を開けた！ +" + vaultGold + "G パーツ「" +
+                    instance.displayName + "」"))
+        }
+
+        // Boss symbol guards the stairs.
+        if (ty in runBefore.grid.indices &&
+            tx in 0 until DungeonRules.MAP_W &&
+            runBefore.grid[ty][tx] == '>' &&
+            runBefore.depth % 5 == 0 &&
+            runBefore.bossClearedDepth != runBefore.depth &&
+            runBefore.symbols.any { it.kind == "BOSS" }) {
+            return before.copy(dungeonRun = say(faced,
+                "ボスが階段を守っている！ 倒さないと降りられない"))
+        }
+
         val hpBefore = partyHp(before)
-        val legacyRun = syncParty(before, runBefore.copy(
+        val legacyRun = syncParty(preState, preState.dungeonRun.copy(
             enemies = emptyList(), fields = emptyList()
         ), hpBefore)
         var next = DungeonRules.step(
-            before.copy(dungeonRun = legacyRun), dx, dy, rng)
+            preState.copy(dungeonRun = legacyRun), dx, dy, rng)
 
         // Rescue no longer recruits a wild monster. If the legacy
         // event would have added one, convert that outcome to an
@@ -274,10 +395,10 @@ object CommandBattleRules {
             dexRare = before.dexRare,
             ownBodies = before.ownBodies,
             ownPartyIds = before.ownPartyIds,
-            heldParts = before.heldParts,
-            heldPartInstances = before.heldPartInstances,
+            heldParts = preState.heldParts,
+            heldPartInstances = preState.heldPartInstances,
             hallOfFameBodies = before.hallOfFameBodies,
-            heldPartSources = before.heldPartSources,
+            heldPartSources = preState.heldPartSources,
             sourceBattleCounts = before.sourceBattleCounts,
             enemySourceHash = before.enemySourceHash,
             enemySourceKind = before.enemySourceKind,
@@ -300,6 +421,27 @@ object CommandBattleRules {
             )
         }
 
+        // Dive ledger: gold and bag items gained this step.
+        val goldDelta = next.tapRun.gold - before.tapRun.gold
+        val bagBefore = before.bagItems.groupingBy { it }.eachCount()
+        val gainedItems = mutableListOf<String>()
+        val seenCounts = mutableMapOf<String, Int>()
+        for (kind in next.bagItems) {
+            val n = (seenCounts[kind] ?: 0) + 1
+            seenCounts[kind] = n
+            if (n > (bagBefore[kind] ?: 0) &&
+                kind != DungeonRules.EGG_KIND) gainedItems += kind
+        }
+        // Vault loot was already in preState's bag/gold.
+        val diveGold = runBefore.diveGold +
+            maxOf(0, goldDelta)
+        val diveItems = (runBefore.diveItems + gainedItems)
+            .let { items ->
+                if (vaultGold > 0) items.toMutableList()
+                    .apply { remove(DungeonRules.VAULT_KEY_KIND) }
+                else items
+            }
+
         val party = OwnMonsterRules.party(next)
         val hp = party.associate { body ->
             val maxHp = OwnMonsterRules.stats(body).maxHp
@@ -310,11 +452,13 @@ object CommandBattleRules {
             body.id to (fromRun ?: hpBefore[body.id] ?: maxHp)
                 .coerceIn(0, maxHp)
         }
+        val depthChanged = next.dungeonRun.depth != runBefore.depth
         var run = syncParty(next, next.dungeonRun.copy(
             fields = emptyList(),
             floorKind = normalizeFloorKind(next.dungeonRun.floorKind),
             message = normalizeMessage(next.dungeonRun.message),
-            log = next.dungeonRun.log.map(::normalizeMessage)
+            log = next.dungeonRun.log.map(::normalizeMessage),
+            diveGold = diveGold, diveItems = diveItems
         ), hp)
         next = next.copy(dungeonRun = run)
 
@@ -326,35 +470,101 @@ object CommandBattleRules {
                     "リーダーは倒れたが、仲間がまだ立っている！")
                 next = next.copy(dungeonRun = run)
             } else {
-                return next
+                // Whole party down (trap): dive stakes apply.
+                val loss = Phase4DungeonRules
+                    .applyDefeatLoss(next, rng)
+                return loss.state.copy(dungeonRun = say(
+                    loss.state.dungeonRun.copy(active = false),
+                    "力尽きた… 街に戻った" +
+                        Phase4DungeonRules.lossNote(
+                            loss.goldLost, loss.itemsLost)))
             }
         }
 
-        if (run.depth != runBefore.depth) {
-            run = run.copy(encounterGrace = 3, enemies = emptyList())
-            next = next.copy(dungeonRun = run)
-            if (run.depth % 5 == 0 &&
-                run.bossClearedDepth != run.depth) {
-                val boss = next.dungeonRun.enemies
-                    .firstOrNull { it.foe.isBoss }?.foe
-                return startBossBattle(next, rng, boss)
-            }
+        if (depthChanged) {
+            val legacyEnemies = next.dungeonRun.enemies
+            val decorated = Phase4DungeonRules.decorate(
+                next, run.copy(encounterGrace = 3),
+                legacyEnemies, rng)
+            val note = Phase4DungeonRules.floorNotes(decorated)
+            run = syncParty(next, decorated.copy(
+                enemies = emptyList(),
+                message = decorated.message + note,
+                log = if (note.isEmpty()) decorated.log
+                    else decorated.log +
+                        (decorated.message + note)), hp)
+            next = next.copy(
+                dungeonRun = run,
+                dexSeen = next.dexSeen + run.symbols
+                    .map { it.foe.species }.toSet())
             return next
         }
 
-        run = run.copy(enemies = emptyList())
-        next = next.copy(dungeonRun = run)
         val moved = run.px != runBefore.px || run.py != runBefore.py
-        if (!moved) return next
-        if (run.encounterGrace > 0) {
-            return next.copy(dungeonRun = run.copy(
-                encounterGrace = run.encounterGrace - 1))
+        if (!moved) {
+            return next.copy(dungeonRun =
+                Phase4DungeonRules.updateExplored(
+                    run.copy(enemies = emptyList())))
         }
-        // Eggs hatch by walking (Phase 2 stretch): every
-        // dungeon step warms the egg; at the threshold one
-        // egg hatches on the spot. Instant town hatching
-        // remains available too.
-        if (next.eggs > 0) {
+        return afterPlayerTurn(before, next, rng,
+            moved = true, depthChanged = false)
+    }
+
+    /**
+     * Shared post-step resolution: terrain effects, trap
+     * discovery, explored memory, egg hatching, encounter-grace
+     * countdown, symbol movement + contact, respawn.
+     */
+    private fun afterPlayerTurn(before: QuestState,
+        stateIn: QuestState, rng: Random, moved: Boolean,
+        depthChanged: Boolean): QuestState {
+        var next = stateIn
+        var run = next.dungeonRun.copy(enemies = emptyList())
+
+        // Terrain under the player's feet.
+        var waterSlow = false
+        if (moved) {
+            val tile = run.terrain.firstOrNull {
+                it.x == run.px && it.y == run.py
+            }
+            if (tile?.kind == "LAVA" &&
+                !Phase4DungeonRules.partyHasElementPart(next, "火")) {
+                val hp = run.partyHp.mapValues { (_, v) ->
+                    if (v > 0) (v - Phase4DungeonRules.LAVA_DAMAGE)
+                        .coerceAtLeast(0) else v
+                }
+                run = say(syncParty(next, run, hp),
+                    "溶岩だ！ 炎のパーツがあれば無効化できる HP-" +
+                        Phase4DungeonRules.LAVA_DAMAGE)
+                next = next.copy(dungeonRun = run)
+                if (hp.values.all { it <= 0 }) {
+                    val loss = Phase4DungeonRules
+                        .applyDefeatLoss(next, rng)
+                    return loss.state.copy(dungeonRun = say(
+                        loss.state.dungeonRun.copy(active = false),
+                        "溶岩に力尽きた… 街に戻った" +
+                            Phase4DungeonRules.lossNote(
+                                loss.goldLost, loss.itemsLost)))
+                }
+            } else if (tile?.kind == "WATER" &&
+                !Phase4DungeonRules.partyHasElementPart(next, "水")) {
+                waterSlow = true
+                run = say(run, "水場で足を取られた… 敵が近づく")
+                next = next.copy(dungeonRun = run)
+            }
+        }
+
+        // Trap discovery: adjacent traps are revealed.
+        val discovered = run.discoveredTraps + run.traps
+            .filter { kotlin.math.abs(it.x - run.px) +
+                kotlin.math.abs(it.y - run.py) <= 1 }
+            .map { Phase4DungeonRules.code(it.x, it.y) }
+        run = Phase4DungeonRules.updateExplored(
+            run.copy(discoveredTraps = discovered))
+        next = next.copy(dungeonRun = run)
+
+        // Eggs hatch by walking (Phase 2 stretch).
+        if (moved && next.eggs > 0) {
             val progress = next.eggStepProgress + 1
             next = if (progress >= Phase2Rules.EGG_HATCH_STEPS) {
                 val hatched = OwnMonsterRules.hatchEgg(
@@ -364,16 +574,46 @@ object CommandBattleRules {
             } else next.copy(eggStepProgress = progress)
             run = next.dungeonRun
         }
-        val onEvent = run.event?.let {
-            !it.done && it.x == run.px && it.y == run.py
-        } == true
-        if (!onEvent && rng.nextInt(100) < ENCOUNTER_PERCENT) {
-            val today = java.time.LocalDate.now().toEpochDay()
-            return if (EnemySourceRules.lordReady(next, today))
-                startLordBattle(next, rng)
-            else startEncounter(next, rng)
+
+        if (run.encounterGrace > 0) {
+            run = run.copy(encounterGrace = run.encounterGrace - 1)
+            next = next.copy(dungeonRun = run)
         }
-        return next
+
+        // Symbols move; contact starts a battle. Water without a
+        // water part gives them a second move.
+        val moves = if (waterSlow) 2 else 1
+        repeat(moves) {
+            val result = Phase4DungeonRules.moveSymbols(
+                next.dungeonRun, rng)
+            next = next.copy(dungeonRun = result.run)
+            val contact = result.contact
+            if (contact != null) {
+                return startSymbolBattle(next, contact,
+                    if (result.fromBehind) "ENEMY" else "", rng)
+            }
+        }
+        run = Phase4DungeonRules.maybeRespawn(
+            next, next.dungeonRun, rng)
+        return next.copy(dungeonRun = run)
+    }
+
+    /**
+     * Give up the dive: returns to town but the dive stakes
+     * apply (half of this dive's gold/items are lost), exactly
+     * like a defeat. Bodies/parts/eggs/territories are safe.
+     */
+    fun giveUpExploration(state: QuestState,
+        rng: Random = Random.Default): QuestState {
+        val ready = OwnMonsterRules.ensure(state)
+        if (!ready.dungeonRun.active ||
+            ready.dungeonRun.battle != null) return ready
+        val loss = Phase4DungeonRules.applyDefeatLoss(ready, rng)
+        return loss.state.copy(dungeonRun = say(
+            loss.state.dungeonRun.copy(active = false),
+            "冒険をあきらめて街に戻った" +
+                Phase4DungeonRules.lossNote(
+                    loss.goldLost, loss.itemsLost)))
     }
 
     /** Exploration item use (no enemy turn passes). */
@@ -413,6 +653,10 @@ object CommandBattleRules {
             return ready.copy(dungeonRun = say(run,
                 "属性玉はバトルで投げよう"))
         }
+        if (kind == DungeonRules.VAULT_KEY_KIND) {
+            return ready.copy(dungeonRun = say(run,
+                "宝物庫の鍵。鍵付き宝物庫にぶつかると開けられる"))
+        }
         val bag = ready.bagItems.toMutableList().apply { remove(kind) }
         val base = ready.copy(bagItems = bag)
         return when (kind) {
@@ -423,6 +667,12 @@ object CommandBattleRules {
                     fx = run.fx + FxEvent(DungeonRules.FX_TELEPORT,
                         run.px, run.py)),
                 "帰還のオーブ！ 街に戻った"))
+            DungeonRules.RETURN_KIND -> base.copy(dungeonRun = say(
+                run.copy(active = false, diveGold = 0,
+                    diveItems = emptyList(),
+                    fx = run.fx + FxEvent(DungeonRules.FX_TELEPORT,
+                        run.px, run.py)),
+                "帰還の羽！ 拾ったものを持って街に戻った"))
             "POTION", "APPLE" -> {
                 val amount = if (kind == "POTION") 50 else 25
                 val hp = partyHp(ready).toMutableMap()
@@ -570,6 +820,86 @@ object CommandBattleRules {
         state: QuestState, rng: Random = Random.Default
     ): QuestState = startBattle(state, enemyParty(state, rng),
         boss = false, rng = rng)
+
+    /**
+     * One foe for a floor symbol, using the same source/weather
+     * generation as random encounters did. [donorOnly] restricts
+     * to species with an authored donor part (carrier / FOE, so
+     * their guaranteed part drop is meaningful).
+     */
+    fun symbolFoe(state: QuestState, run: DungeonRun,
+        rng: Random, donorOnly: Boolean = false,
+        forceRare: Boolean = false): WildMonster {
+        if (donorOnly) {
+            val donors = PartCatalogue.all
+                .map { it.donorSpecies }.distinct()
+            val pool = SpeciesCatalog.pool(run.area)
+                .filter { it.name in donors }
+                .ifEmpty {
+                    SpeciesCatalog.all.filter { it.name in donors }
+                }
+            val def = pool[rng.nextInt(pool.size)]
+            val today = java.time.LocalDate.now().toEpochDay()
+            return makeEnemy(def, run.depth, rng,
+                strengthPercent = EnemySourceRules
+                    .info(state, today).strengthPercent *
+                    Phase3Rules.strengthPercentFor(
+                        def.element, state.weatherKind,
+                        state.conditionsHour) / 100,
+                forceRare = forceRare)
+        }
+        val staged = state.copy(dungeonRun = run)
+        val foe = enemyParty(staged, rng).first()
+        return if (forceRare && !foe.rare) foe.copy(
+            rare = true,
+            maxHp = (foe.maxHp * 1.2).toInt().coerceAtLeast(1),
+            attack = (foe.attack * 1.2).toInt().coerceAtLeast(1))
+        else foe
+    }
+
+    /**
+     * Starts the battle for a contacted symbol. Normal/carrier
+     * symbols bring depth-scaled companions; a FOE fights alone;
+     * a boss symbol is the boss battle. When the place lord is
+     * ready, a normal contact becomes the lord battle instead.
+     */
+    fun startSymbolBattle(state: QuestState, symbol: EnemySymbol,
+        preemptive: String, rng: Random): QuestState {
+        val run = state.dungeonRun
+        val today = java.time.LocalDate.now().toEpochDay()
+        if ((symbol.kind == "NORMAL" || symbol.kind == "CARRIER") &&
+            EnemySourceRules.lordReady(state, today)) {
+            val lordState = startLordBattle(state, rng)
+            val battle = lordState.dungeonRun.battle ?: return lordState
+            return lordState.copy(dungeonRun =
+                lordState.dungeonRun.copy(battle = battle.copy(
+                    preemptive = preemptive,
+                    symbolId = symbol.id,
+                    symbolKind = symbol.kind,
+                    keyDrop = symbol.keyCarrier)))
+        }
+        if (symbol.kind == "BOSS") {
+            val foes = enemyParty(state, rng, boss = true,
+                bossOverride = symbol.foe)
+            return startBattle(state, foes, boss = true, rng = rng,
+                preemptive = preemptive, symbolId = symbol.id,
+                symbolKind = symbol.kind)
+        }
+        val companions = if (symbol.kind == "FOE") 0
+            else if (run.depth <= 2) {
+                if (rng.nextInt(100) < 30) 1 else 0
+            } else when (rng.nextInt(100)) {
+                in 0..44 -> 0
+                in 45..79 -> 1
+                else -> 2
+            }
+        val foes = listOf(symbol.foe) + (0 until companions).map {
+            symbolFoe(state, run, rng)
+        }
+        return startBattle(state, foes, boss = false, rng = rng,
+            preemptive = preemptive, symbolId = symbol.id,
+            symbolKind = symbol.kind, keyDrop = symbol.keyCarrier)
+    }
 
     fun startBossBattle(
         state: QuestState, rng: Random = Random.Default,
@@ -728,7 +1058,9 @@ object CommandBattleRules {
         state: QuestState, foes: List<WildMonster>, boss: Boolean,
         rng: Random = Random.Default, lord: Boolean = false,
         mapKind: String = "", territoryCellId: String = "",
-        wifiBaseHash: String = "", rareSpawnId: String = ""
+        wifiBaseHash: String = "", rareSpawnId: String = "",
+        preemptive: String = "", symbolId: String = "",
+        symbolKind: String = "", keyDrop: Boolean = false
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
         val run = ready.dungeonRun
@@ -805,10 +1137,21 @@ object CommandBattleRules {
         } else {
             enemies.joinToString("・") { it.name } + "が現れた！"
         }
+        val preemptiveNote = when (preemptive) {
+            "PLAYER" -> "背後から接触！ 先制攻撃だ！"
+            "ENEMY" -> "背後から襲われた！ 不意打ちだ！"
+            else -> ""
+        }
         val battle = CommandBattle(
             actors = own + enemies,
             boss = boss,
-            log = listOf(intro),
+            log = listOf(intro) +
+                if (preemptiveNote.isNotEmpty())
+                    listOf(preemptiveNote) else emptyList(),
+            preemptive = preemptive,
+            symbolId = symbolId,
+            symbolKind = symbolKind,
+            keyDrop = keyDrop,
             lord = lord,
             sourceKey = EnemySourceRules.sourceKey(
                 ready, java.time.LocalDate.now().toEpochDay()),
@@ -872,13 +1215,22 @@ object CommandBattleRules {
             base, broken, stacks) * 100).toInt()
     }
 
-    /** Turn order for display: effective speed, own first. */
-    fun turnOrder(battle: CommandBattle): List<BattleActor> =
-        battle.actors.filter { it.alive }
+    /** Turn order: effective speed, own first. Round 1 of a
+     *  preemptive battle puts the ambushing side first (the
+     *  ambushed side skips the round entirely). */
+    fun turnOrder(battle: CommandBattle): List<BattleActor> {
+        val base = battle.actors.filter { it.alive }
             .sortedWith(compareByDescending<BattleActor> {
                 it.effectiveSpeed
             }.thenBy { if (it.side == "OWN") 0 else 1 }
                 .thenBy { it.slotIndex })
+        if (battle.round != 1 || battle.preemptive.isEmpty())
+            return base
+        val firstSide = if (battle.preemptive == "PLAYER")
+            "OWN" else "ENEMY"
+        return base.filter { it.side == firstSide } +
+            base.filter { it.side != firstSide }
+    }
 
     /** AP cost of a command for [actor] (0 = free). */
     fun commandCost(state: QuestState, actor: BattleActor,
@@ -1002,7 +1354,8 @@ object CommandBattleRules {
         val kind = command.itemKind
         if (kind !in state.bagItems) return false
         if (kind == DungeonRules.STONE_KIND ||
-            kind == "TORCH" || kind == DungeonRules.EGG_KIND)
+            kind == "TORCH" || kind == DungeonRules.EGG_KIND ||
+            kind == DungeonRules.VAULT_KEY_KIND)
             return false
         val stoneId = DungeonRules.stoneIdOf(kind)
         if (stoneId != null) {
@@ -1022,6 +1375,7 @@ object CommandBattleRules {
                     it.alive && it.id == command.targetId
                 }
             kind == "WARP" -> !battle.boss
+            kind == DungeonRules.RETURN_KIND -> true
             else -> false
         }
     }
@@ -1609,6 +1963,10 @@ object CommandBattleRules {
                     result = "FLED"
                     addLog("帰還のオーブ！ バトルから離脱した")
                 }
+                DungeonRules.RETURN_KIND -> {
+                    result = "RETURNED"
+                    addLog("帰還の羽！ 街へ戻った")
+                }
                 else -> {
                     val element = DungeonRules.orbElement(kind)
                         ?: return
@@ -1681,10 +2039,28 @@ object CommandBattleRules {
         }
 
         val order = turnOrder(battle0.copy(actors = actors))
+        var ambushLogged = false
         for (snapshot in order) {
             if (result.isNotEmpty()) break
             var actor = actor(snapshot.id) ?: continue
             if (!actor.alive) continue
+            // Phase 4b preemptive strike: the ambushed side
+            // skips round 1.
+            if (battle0.round == 1 &&
+                battle0.preemptive.isNotEmpty()) {
+                val ambushedSide =
+                    if (battle0.preemptive == "PLAYER")
+                        "ENEMY" else "OWN"
+                if (actor.side == ambushedSide) {
+                    if (!ambushLogged) {
+                        ambushLogged = true
+                        addLog(if (ambushedSide == "ENEMY")
+                            "先制攻撃！ 敵は動けない！"
+                        else "不意打ち！ 味方は動けない！")
+                    }
+                    continue
+                }
+            }
             // Phase 4 turn-start: passive regen, reaction DoT.
             val regen = passiveEffects(actor)
                 .filter { it.kind == PassiveEffectKind.REGEN }
@@ -1853,20 +2229,40 @@ object CommandBattleRules {
             "DEFEAT" -> {
                 // Losing a defense battle loses the territory
                 // (user choice B). Other map battles just end.
+                // A dungeon defeat loses half of this dive's
+                // gold/items — never bodies, parts, eggs or
+                // territories (Phase 4b stakes).
                 val after = if (battle0.mapKind == "DEFENSE")
                     Phase3Rules.loseTerritory(
                         next, battle0.territoryCellId)
                 else next
-                after.copy(
+                val staged = after.copy(
                     message = if (battle0.mapKind == "DEFENSE")
                         "【マップ】防衛に失敗し、領地を失った…"
                     else after.message,
-                    dungeonRun = say(
-                        syncParty(after, run.copy(
-                            active = false, battle = null,
-                            fx = fx, motions = motions), hp),
+                    dungeonRun = syncParty(after, run.copy(
+                        active = false, battle = null,
+                        fx = fx, motions = motions), hp))
+                if (battle0.mapKind.isNotBlank()) {
+                    staged.copy(dungeonRun = say(
+                        staged.dungeonRun,
                         "全員倒れてしまった… 街に戻った"))
+                } else {
+                    val loss = Phase4DungeonRules
+                        .applyDefeatLoss(staged, rng)
+                    loss.state.copy(dungeonRun = say(
+                        loss.state.dungeonRun,
+                        "全員倒れてしまった… 街に戻った" +
+                            Phase4DungeonRules.lossNote(
+                                loss.goldLost, loss.itemsLost)))
+                }
             }
+            "RETURNED" -> next.copy(dungeonRun = say(
+                syncParty(next, run.copy(
+                    active = false, battle = null,
+                    diveGold = 0, diveItems = emptyList(),
+                    fx = fx, motions = motions), hp),
+                "帰還の羽！ 拾ったものを持って街に戻った"))
             "FLED" -> next.copy(dungeonRun = say(
                 syncParty(next, run.copy(
                     // Map battles return to town; a fled
@@ -2016,6 +2412,31 @@ object CommandBattleRules {
             }
         }
 
+        // Phase 4b guarantees: a carrier symbol always drops a
+        // part; a FOE always drops an affixed part.
+        var guaranteedAffixPartId = ""
+        if (battle.symbolKind == "FOE" ||
+            (battle.symbolKind == "CARRIER" && drops.isEmpty())) {
+            val main = enemies.firstOrNull()
+            if (main != null) {
+                val donor = PartCatalogue.dropsFor(main.species)
+                val part = when {
+                    donor.isNotEmpty() ->
+                        donor[rng.nextInt(donor.size)]
+                    battle.symbolKind == "FOE" -> PartCatalogue.all
+                        .filter { it.rarity >= 2 }
+                        .let { it[rng.nextInt(it.size)] }
+                    else -> PartCatalogue.all[
+                        rng.nextInt(PartCatalogue.all.size)]
+                }
+                recordDrop(part, main)
+                if (battle.symbolKind == "FOE")
+                    guaranteedAffixPartId = part.id
+                log += if (battle.symbolKind == "FOE")
+                    "徘徊する強敵を倒した！ 良いパーツを落とした！"
+                else "パーツ持ちを倒した！ パーツ確定ドロップ！"
+            }
+        }
         val partyIds = OwnMonsterRules.party(next)
             .map { it.id }.toSet()
         val hp = hpIn.toMutableMap()
@@ -2064,7 +2485,12 @@ object CommandBattleRules {
                 id = "part-" + java.util.UUID.randomUUID(),
                 partId = drop.id,
                 affixId = AffixCatalogue.roll(drop.rarity, rng,
-                    bonusPercent = shinyBonus),
+                    bonusPercent = shinyBonus).ifBlank {
+                    if (drop.id == guaranteedAffixPartId)
+                        AffixCatalogue.all[
+                            rng.nextInt(AffixCatalogue.all.size)].id
+                    else ""
+                },
                 source = dropSources[drop.id] ?: "")
         }
         val affixNote = dropInstances
@@ -2086,6 +2512,30 @@ object CommandBattleRules {
         if (eggGain > 0) log += "素体の卵を手に入れた！"
         val bossFx = if (battle.boss)
             fx + FxEvent(DungeonRules.FX_SUPERNOVA, 1, 0) else fx
+        // Phase 4b item drops: vault key from a carrier symbol,
+        // occasional 帰還の羽. Both join the dive ledger.
+        var bagAfter = next.bagItems
+        var floorItemsAfter = next.dungeonRun.items
+        val diveItemsAfter = next.dungeonRun.diveItems
+            .toMutableList()
+        if (battle.keyDrop) {
+            if (bagAfter.size < DungeonRules.BAG_CAP) {
+                bagAfter = bagAfter + DungeonRules.VAULT_KEY_KIND
+                diveItemsAfter += DungeonRules.VAULT_KEY_KIND
+                log += "宝物庫の鍵を落とした！"
+            } else {
+                floorItemsAfter = floorItemsAfter + FloorItem(
+                    DungeonRules.VAULT_KEY_KIND,
+                    next.dungeonRun.px, next.dungeonRun.py)
+                log += "宝物庫の鍵を落とした！（バッグがいっぱい）"
+            }
+        }
+        if (battle.mapKind.isBlank() && rng.nextInt(100) < 8 &&
+            bagAfter.size < DungeonRules.BAG_CAP) {
+            bagAfter = bagAfter + DungeonRules.RETURN_KIND
+            diveItemsAfter += DungeonRules.RETURN_KIND
+            log += "帰還の羽を落とした！"
+        }
         val run = syncParty(next.copy(ownBodies = grownBodies),
             next.dungeonRun.copy(
                 // Map battles end back in town.
@@ -2093,6 +2543,14 @@ object CommandBattleRules {
                 battle = null,
                 enemies = emptyList(),
                 fields = emptyList(),
+                items = floorItemsAfter,
+                symbols = next.dungeonRun.symbols.filter {
+                    it.id != battle.symbolId
+                },
+                diveGold = if (battle.mapKind.isBlank())
+                    next.dungeonRun.diveGold + gold
+                else next.dungeonRun.diveGold,
+                diveItems = diveItemsAfter,
                 encounterGrace = 5,
                 bossClearedDepth = if (battle.boss)
                     next.dungeonRun.depth
@@ -2105,6 +2563,7 @@ object CommandBattleRules {
         }
         next = next.copy(
             ownBodies = grownBodies,
+            bagItems = bagAfter,
             heldParts = held,
             heldPartInstances = next.heldPartInstances +
                 dropInstances,
