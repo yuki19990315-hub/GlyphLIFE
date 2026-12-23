@@ -60,15 +60,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val DRed = Color(0xFFD71921)
-private val DPanel = Color(0xFF101010)
-private val DLine = Color(0xFF3A3A3A)
-private val DText = Color(0xFFF5F5F5)
-private val DMuted = Color(0xFF8A8A8A)
+internal val DRed = Color(0xFFD71921)
+internal val DPanel = Color(0xFF101010)
+internal val DLine = Color(0xFF3A3A3A)
+internal val DText = Color(0xFFF5F5F5)
+internal val DMuted = Color(0xFF8A8A8A)
 
 private enum class TownPanel {
     NONE, PARTY, STORAGE, ITEM_SHOP, WEAPON_SHOP, DEX, RECORDS, HOWTO,
-    QUESTS, MAP
+    QUESTS, MAP, TRIAL, GROWTH
 }
 
 /** A one-shot particle effect playing over a dungeon cell. */
@@ -446,6 +446,8 @@ private fun TownHome(
                     TownPanel.HOWTO -> "遊び方"
                     TownPanel.QUESTS -> "狩猟依頼"
                     TownPanel.MAP -> "マップ"
+                    TownPanel.TRIAL -> "試練ラン"
+                    TownPanel.GROWTH -> "お守り・スキル"
                     TownPanel.NONE -> ""
                 }, color = DText,
                     style = MaterialTheme.typography.titleMedium)
@@ -498,6 +500,17 @@ private fun TownHome(
             ShortcutCard("09", "マップ", "陣取り・天気・主とレア", false,
                 Modifier.weight(1f)) { panel = TownPanel.MAP }
             Spacer(Modifier.width(10.dp))
+            ShortcutCard("10", "試練ラン",
+                "EP制・スコア報酬 EP" +
+                    Phase5Rules.trialEpMax(state), false,
+                Modifier.weight(1f)) { panel = TownPanel.TRIAL }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            ShortcutCard("11", "お守り・スキル",
+                "付け替え自由の枠と永続ツリー", false,
+                Modifier.weight(1f)) { panel = TownPanel.GROWTH }
+            Spacer(Modifier.width(10.dp))
             Spacer(Modifier.weight(1f))
         }
         }
@@ -517,6 +530,8 @@ private fun TownHome(
             TownPanel.HOWTO -> HowToPanel()
             TownPanel.QUESTS -> QuestBoardPanel(state, onState)
             TownPanel.MAP -> MapPanel(state, onState)
+            TownPanel.TRIAL -> TrialPanel(state, onState)
+            TownPanel.GROWTH -> GrowthPanel(state, onState)
         }
     }
 }
@@ -552,7 +567,7 @@ private fun ShortcutCard(
 }
 
 @Composable
-private fun PanelHeader(index: String, title: String) {
+internal fun PanelHeader(index: String, title: String) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DotText(index, dot = 2.dp, color = DRed)
@@ -772,7 +787,13 @@ private fun HowToPanel() {
             "はぎとる: そのラウンド無防備になる代わりに、狙った敵のパーツドロップ率が上がる。ドロップ率は敵と部位バッジに%表示される",
             "さくせん: バトル画面でオート方針（がんがん／いのちだいじに／パーツねらい／弱点ねらい）を選ぶと、コマンド入力を任せられる。演出速度（等速／倍速／スキップ）も切り替えられる",
             "色違い素体は属性が1つずれて（火→水→草→雷→光→闇→火）、ドロップパーツに接辞が付きやすくなる",
-            "継ぎ足し時の能動／受動: 能動はスキルがコマンドになる。受動はコマンドにならない代わりに常時効果（属性耐性・自動回復など）が付く。どちらも永久固定"
+            "継ぎ足し時の能動／受動: 能動はスキルがコマンドになる。受動はコマンドにならない代わりに常時効果（属性耐性・自動回復など）が付く。どちらも永久固定",
+            "試練ラン: 町の「試練ラン」から入るEP制の別モード。戦闘1回=1EP（FOE・主2EP、ボス3EP）、EPが尽きるか倒れたら終了で街に戻り、集めたものは全部持ち帰れる。スコア（最深階×10＋撃破×3＋ボス×15）のティアで金・接辞付きパーツ・卵・お守りがもらえる。通常探索にEP制限はない",
+            "ドロップ予告: 敵シンボルに◇%バッジが出て、画面下に近い敵の落とすパーツ候補と確率が出る。戦う相手を選んでから触れよう。ボスは着けているパーツから1つ確定",
+            "お守り: 継ぎ足し6スロットとは別に、パーティ全体で1枠だけ付け替え自由の一時効果。町のお守り・スキル画面で装備・購入できる。ボス・主・FOE・依頼・試練でも手に入る",
+            "スキルツリー: 攻撃／防御／探索の永続パッシブ。ポイントは殿堂入り・領地・実績・試練ベスト・ボス討伐で増える。振り直しは1000G",
+            "探索特性: 翼パーツで敵シンボルをすり抜け（15歩クールダウン、ボスは不可）、脚・尻尾パーツで自動移動が速く、ランタンの瞳・フクロウの目で視界が広がる。どれも必須ではない",
+            "オート結果の最小表示: お守り・スキル画面でONにすると、さくせんオートの演出を飛ばして勝敗・ドロップ・経験値の結果だけが1タップで閉じられる形で出る"
         )
         for (line in lines) {
             Text("・" + line, color = DText,
@@ -1466,7 +1487,9 @@ private fun DungeonField(
     val latestState by rememberUpdatedState(state)
     LaunchedEffect(autoPath.isNotEmpty()) {
         while (autoPath.isNotEmpty()) {
-            delay(150)
+            // Phase 5 dash trait (legs/tail parts or tree).
+            delay(if (Phase5Rules.hasDashTrait(latestState))
+                80 else 150)
             val cur = latestState
             val runCur = cur.dungeonRun
             if (!runCur.active || runCur.battle != null) {
@@ -1600,6 +1623,14 @@ private fun DungeonField(
     // player, widened while a torch burns.
     val dark = DungeonLight.isDark(run.depth)
     val lightRadius = DungeonLight.radius(run.torchTurns)
+    // Phase 5 drop badges, cached per symbol set / loadout so
+    // the pulse animation does not recompute drop bonuses.
+    val dropBadges = remember(run.symbols, state.equippedCharm,
+        state.skillTreeNodes, state.ownedCharms) {
+        run.symbols.associate {
+            it.id to Phase5Rules.dropBadge(state, it)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().background(Color.Black)
@@ -1629,6 +1660,12 @@ private fun DungeonField(
             }
             Spacer(Modifier.width(14.dp))
             Column(horizontalAlignment = Alignment.End) {
+                if (run.trialActive) {
+                    DotText("EP " + run.trialEp + "/" +
+                        run.trialEpMax, dot = 2.2.dp,
+                        color = Color(0xFFB388FF))
+                    Spacer(Modifier.height(4.dp))
+                }
                 DotText("G " + state.tapRun.gold, dot = 1.9.dp)
                 Spacer(Modifier.height(4.dp))
                 DotText("BAG " + state.bagItems.size + "/" +
@@ -2020,6 +2057,26 @@ private fun DungeonField(
                             (sy(sym.y) + tilePx * 0.86f)
                                 .roundToInt())
                     })
+                // Phase 5 drop preview badge.
+                val badge = dropBadges[sym.id] ?: ""
+                if (badge.isNotEmpty()) {
+                    Text(badge,
+                        color = Color(0xFF69F0AE),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography
+                            .labelSmall,
+                        modifier = Modifier
+                            .background(Color(0xB3000000),
+                                RoundedCornerShape(3.dp))
+                            .offset {
+                                IntOffset(
+                                    (sx(sym.x) - tilePx * 0.34f)
+                                        .roundToInt(),
+                                    (sy(sym.y) - tilePx * 0.34f)
+                                        .roundToInt())
+                            }
+                            .padding(horizontal = 2.dp))
+                }
             }
             for (f in run.followers) {
                 if (f.hp <= 0) continue
@@ -2231,6 +2288,11 @@ private fun DungeonField(
             Canvas(Modifier.size(76.dp, 100.dp)
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
+                // Consume taps so they do not fall through to
+                // the auto-move tap layer underneath.
+                .pointerInput(Unit) {
+                    detectTapGestures { }
+                }
                 .background(Color(0xB3000000),
                     RoundedCornerShape(4.dp))
                 .border(1.dp, DLine, RoundedCornerShape(4.dp))) {
@@ -2345,6 +2407,71 @@ private fun DungeonField(
                     style = MaterialTheme.typography.bodySmall)
             }
         }
+        // Phase 5 drop preview: nearest visible symbols and
+        // what they can drop, before contact.
+        if (run.battle == null) {
+            val visible = remember(run.grid, run.px, run.py,
+                run.torchTurns, run.depth, run.sightBonus) {
+                Phase4DungeonRules.visibleCells(run)
+            }
+            val near = run.symbols
+                .filter {
+                    Phase4DungeonRules.code(it.x, it.y) in visible
+                }
+                .sortedBy {
+                    kotlin.math.abs(it.x - run.px) +
+                        kotlin.math.abs(it.y - run.py)
+                }
+                .take(3)
+            if (near.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(DPanel, RoundedCornerShape(6.dp))
+                        .border(1.dp, DLine, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    for (sym in near) {
+                        Text(
+                            (when (sym.kind) {
+                                "FOE" -> "♛FOE "
+                                "BOSS" -> "♛ボス "
+                                "CARRIER" -> "◆ "
+                                else -> ""
+                            }) + sym.foe.species +
+                                (if (sym.foe.rare) "★" else "") +
+                                "  ◇ " +
+                                Phase5Rules.dropPreviewText(
+                                    state, sym),
+                            color = DText,
+                            style = MaterialTheme.typography
+                                .labelMedium)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        // Phase 5 auto-result minimal: one-tap summary after a
+        // tactics-auto battle finishes.
+        var shownResultSeq by remember {
+            mutableStateOf(run.battleResultSeq)
+        }
+        if (state.autoResultMinimal &&
+            state.battleTactics.isNotEmpty() &&
+            run.battle == null &&
+            run.battleResultSeq != shownResultSeq &&
+            run.lastBattleResult.isNotBlank()) {
+            AlertDialog(
+                onDismissRequest = {
+                    shownResultSeq = run.battleResultSeq
+                },
+                title = { Text("バトル結果") },
+                text = { Text(run.lastBattleResult) },
+                confirmButton = {
+                    Button(onClick = {
+                        shownResultSeq = run.battleResultSeq
+                    }) { Text("OK") }
+                })
+        }
         Row(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
@@ -2412,10 +2539,7 @@ private fun BattlePanel(
     val tactics = Tactics.entries.firstOrNull {
         it.name == state.battleTactics
     }
-    val dropBonus = OwnMonsterRules.party(state)
-        .flatMap { it.slotAffixes.values }
-        .mapNotNull(AffixCatalogue::byId)
-        .sumOf { it.dropBonusPercent }
+    val dropBonus = Phase5Rules.totalDropBonusPercent(state)
 
     fun choose(command: BattleCommand) {
         val actor = awaiting ?: return
@@ -2434,9 +2558,10 @@ private fun BattlePanel(
         battle.commands.size, state.battleTactics) {
         val actor = awaiting ?: return@LaunchedEffect
         val policy = tactics ?: return@LaunchedEffect
-        delay(when (state.battleSpeed) {
-            1 -> 180L; 2 -> 60L; else -> 420L
-        })
+        delay(if (state.autoResultMinimal) 30L
+            else when (state.battleSpeed) {
+                1 -> 180L; 2 -> 60L; else -> 420L
+            })
         val command = CommandBattleRules.autoCommand(
             state, actor.id, policy) ?: return@LaunchedEffect
         onState(CommandBattleRules.chooseCommand(
@@ -2702,12 +2827,22 @@ private fun BattlePanel(
                 DotText(if (battle.boss) "BOSS" else "BATTLE",
                     dot = 2.2.dp, color = DRed)
                 Spacer(Modifier.width(8.dp))
-                Text("ラウンド" + battle.round +
-                    if (battle.lastChainCount > 0)
-                        "　弱点連鎖" + battle.lastChainCount
-                    else "",
+                Text(buildString {
+                        append("ラウンド" + battle.round)
+                        if (battle.lastChainCount > 0)
+                            append("　弱点連鎖" +
+                                battle.lastChainCount)
+                        Phase5Rules.equippedCharm(state)?.let {
+                            append("　お守り:" + it.icon + it.name)
+                        }
+                        if (state.dungeonRun.trialActive)
+                            append("　EP" +
+                                state.dungeonRun.trialEp + "/" +
+                                state.dungeonRun.trialEpMax)
+                    },
                     color = DMuted, fontSize = 11.sp,
-                    lineHeight = 13.sp, maxLines = 1)
+                    lineHeight = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
             }
             Text("行動順: " + CommandBattleRules
                 .turnOrder(battle).joinToString(" → ") {
@@ -2853,6 +2988,18 @@ private fun BattlePanel(
                             color = DMuted, fontSize = 10.sp,
                             lineHeight = 12.sp, maxLines = 2,
                             overflow = TextOverflow.Ellipsis)
+                        CompactButton(
+                            "結果のみ表示:" +
+                                if (state.autoResultMinimal)
+                                    "ON" else "OFF",
+                            Modifier.width(110.dp).height(28.dp),
+                            color = if (state.autoResultMinimal)
+                                DRed else Color(0xFF262626),
+                            fontSize = 11) {
+                            onState(state.copy(
+                                autoResultMinimal =
+                                    !state.autoResultMinimal))
+                        }
                         Spacer(Modifier.weight(1f))
                     }
                     pendingKind != null -> {

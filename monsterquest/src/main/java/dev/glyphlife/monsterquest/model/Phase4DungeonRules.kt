@@ -71,8 +71,9 @@ object Phase4DungeonRules {
     /** Sight radius for terrain visibility. Dark floors keep the
      *  existing tight radius (torch widens it). */
     fun viewRadius(run: DungeonRun): Int =
-        if (DungeonLight.isDark(run.depth))
-            DungeonLight.radius(run.torchTurns) else 6
+        (if (DungeonLight.isDark(run.depth))
+            DungeonLight.radius(run.torchTurns) else 6) +
+            run.sightBonus
 
     /** Bresenham line of sight: intermediate walls block. */
     fun los(run: DungeonRun, x0: Int, y0: Int,

@@ -153,7 +153,22 @@ data class DungeonRun(
     /** Normal-symbol cap for this floor (respawn ceiling). */
     val symbolCap: Int = 0,
     val message: String = "",
-    val log: List<String> = emptyList()
+    val log: List<String> = emptyList(),
+    /** Phase 5 trial run （試練ラン）: EP battle budget for this
+     *  dive only. Session-only like the rest of the run; normal
+     *  exploration never has trialActive set. */
+    val trialActive: Boolean = false,
+    val trialEp: Int = 0,
+    val trialEpMax: Int = 0,
+    val trialDefeats: Int = 0,
+    val trialBossDefeats: Int = 0,
+    val trialDeepest: Int = 1,
+    /** Phase 5 exploration traits, fixed at dive start. */
+    val sightBonus: Int = 0,
+    val wingCooldown: Int = 0,
+    /** Phase 5 auto-result summary of the last finished battle. */
+    val lastBattleResult: String = "",
+    val battleResultSeq: Int = 0
 )
 
 object DungeonRules {

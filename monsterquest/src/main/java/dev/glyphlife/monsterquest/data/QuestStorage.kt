@@ -224,6 +224,13 @@ class QuestStorage(context: Context) {
                     redesign.discoveredWeaknesses,
                 battleSpeed = redesign.battleSpeed,
                 battleTactics = redesign.battleTactics,
+                ownedCharms = redesign.ownedCharms,
+                equippedCharm = redesign.equippedCharm,
+                skillTreeNodes = redesign.skillTreeNodes,
+                trialBestScore = redesign.trialBestScore,
+                trialBestDepth = redesign.trialBestDepth,
+                trialRuns = redesign.trialRuns,
+                autoResultMinimal = redesign.autoResultMinimal,
                 dungeonRun = DungeonRun(
                     torchTurns = obj.optInt("torchTurns", 0)
                         .coerceIn(0, 999)),

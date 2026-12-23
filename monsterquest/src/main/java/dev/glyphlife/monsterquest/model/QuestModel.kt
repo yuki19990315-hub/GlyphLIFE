@@ -194,6 +194,20 @@ data class QuestState(
     val battleSpeed: Int = 0,
     /** Phase 4 auto-tactics （さくせん） name; "" = manual. */
     val battleTactics: String = "",
+    /** Phase 5: owned charms （お守り） and the one equipped
+     *  party-wide. Freely swappable in town; distinct from the
+     *  six permanent graft slots. */
+    val ownedCharms: Set<String> = emptySet(),
+    val equippedCharm: String = "",
+    /** Phase 5: unlocked passive skill-tree node ids. Points
+     *  are derived from milestones (see Phase5Rules). */
+    val skillTreeNodes: Set<String> = emptySet(),
+    /** Phase 5 trial-run （試練ラン） records. */
+    val trialBestScore: Int = 0,
+    val trialBestDepth: Int = 0,
+    val trialRuns: Int = 0,
+    /** Phase 5: tactics-auto battles skip to a result summary. */
+    val autoResultMinimal: Boolean = false,
     /** Optional arcade run controls and permanent streak records. */
     val journey:JourneyState=JourneyState(),
     val summonStones: Int = 0,
