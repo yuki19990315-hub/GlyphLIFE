@@ -206,7 +206,7 @@ object CommandBattleRules {
      */
     fun startExploration(
         state: QuestState, rng: Random = Random.Default,
-        area: String = "cave"
+        area: String = "cave", trial: Boolean = false
     ): QuestState {
         val ready = OwnMonsterRules.ensure(state)
         // After retiring the last body, an egg must hatch first.
@@ -217,6 +217,8 @@ object CommandBattleRules {
             ready, legacy.dungeonRun.copy(
                 diveGold = 0, diveItems = emptyList()),
             legacy.dungeonRun.enemies, rng)
+        val epMax = if (trial) Phase5Rules.trialEpMax(ready)
+            else 0
         val run = syncParty(ready, decorated.copy(
             enemies = emptyList(),
             fields = emptyList(),
@@ -224,9 +226,21 @@ object CommandBattleRules {
             battle = null,
             encounterGrace = 3,
             bossClearedDepth = 0,
-            attackBonus = 0
+            attackBonus = 0,
+            trialActive = trial,
+            trialEp = epMax,
+            trialEpMax = epMax,
+            trialDefeats = 0,
+            trialBossDefeats = 0,
+            trialDeepest = 1,
+            sightBonus = Phase5Rules.sightBonus(ready),
+            wingCooldown = 0
         ), hp)
-        val entryNote = Phase4DungeonRules.floorNotes(run)
+        val entryNote = Phase4DungeonRules.floorNotes(run) +
+            if (trial) " 試練ラン開始！ EP" + epMax +
+                "（戦闘1回=1EP、ボス3EP、FOE/主2EP）" +
+                " EPが尽きるか倒れたら終了、集めたものは持ち帰れる"
+            else ""
         val cleanRun = run.copy(
             message = normalizeMessage(run.message) + entryNote,
             log = run.log.map(::normalizeMessage)
@@ -280,6 +294,36 @@ object CommandBattleRules {
             it.x == tx && it.y == ty
         }
         if (symbol != null) {
+            // Phase 5 wing trait: pass through the symbol to
+            // the tile beyond (never through a boss, never when
+            // the far side is blocked — then it is a normal
+            // contact battle, so there is no soft-lock).
+            val bx = tx + dx; val by = ty + dy
+            if (symbol.kind != "BOSS" &&
+                runBefore.wingCooldown <= 0 &&
+                Phase5Rules.hasWingTrait(before) &&
+                Phase4DungeonRules.walkable(runBefore, bx, by) &&
+                runBefore.grid[by][bx] != '>' &&
+                runBefore.symbols.none { it.x == bx && it.y == by } &&
+                runBefore.vault?.let {
+                    !it.opened && it.x == bx && it.y == by
+                } != true &&
+                runBefore.event?.let {
+                    !it.done && it.x == bx && it.y == by
+                } != true) {
+                val flown = faced.copy(px = bx, py = by,
+                    // Brief grace so the passed symbol does not
+                    // immediately step onto the player.
+                    encounterGrace = maxOf(
+                        runBefore.encounterGrace, 2),
+                    wingCooldown =
+                        Phase5Rules.WING_COOLDOWN_STEPS)
+                var next = before.copy(dungeonRun = say(flown,
+                    "翼ですり抜けた！"))
+                next = afterPlayerTurn(before, next, rng,
+                    moved = true, depthChanged = false)
+                return next
+            }
             val behind = runBefore.px == symbol.x - symbol.faceX &&
                 runBefore.py == symbol.y - symbol.faceY
             val staged = before.copy(dungeonRun = faced)
@@ -469,6 +513,9 @@ object CommandBattleRules {
                 run = say(run.copy(active = true),
                     "リーダーは倒れたが、仲間がまだ立っている！")
                 next = next.copy(dungeonRun = run)
+            } else if (next.dungeonRun.trialActive) {
+                return Phase5Rules.finishTrial(
+                    next, "敗北", rng)
             } else {
                 // Whole party down (trap): dive stakes apply.
                 val loss = Phase4DungeonRules
@@ -494,7 +541,10 @@ object CommandBattleRules {
                     else decorated.log +
                         (decorated.message + note)), hp)
             next = next.copy(
-                dungeonRun = run,
+                dungeonRun = if (run.trialActive)
+                    run.copy(trialDeepest = maxOf(
+                        run.trialDeepest, run.depth))
+                else run,
                 dexSeen = next.dexSeen + run.symbols
                     .map { it.foe.species }.toSet())
             return next
@@ -520,6 +570,10 @@ object CommandBattleRules {
         depthChanged: Boolean): QuestState {
         var next = stateIn
         var run = next.dungeonRun.copy(enemies = emptyList())
+        if (run.wingCooldown > 0) {
+            run = run.copy(wingCooldown = run.wingCooldown - 1)
+            next = next.copy(dungeonRun = run)
+        }
 
         // Terrain under the player's feet.
         var waterSlow = false
@@ -538,6 +592,9 @@ object CommandBattleRules {
                         Phase4DungeonRules.LAVA_DAMAGE)
                 next = next.copy(dungeonRun = run)
                 if (hp.values.all { it <= 0 }) {
+                    if (next.dungeonRun.trialActive)
+                        return Phase5Rules.finishTrial(
+                            next, "敗北", rng)
                     val loss = Phase4DungeonRules
                         .applyDefeatLoss(next, rng)
                     return loss.state.copy(dungeonRun = say(
@@ -608,6 +665,8 @@ object CommandBattleRules {
         val ready = OwnMonsterRules.ensure(state)
         if (!ready.dungeonRun.active ||
             ready.dungeonRun.battle != null) return ready
+        if (ready.dungeonRun.trialActive)
+            return Phase5Rules.finishTrial(ready, "終了", rng)
         val loss = Phase4DungeonRules.applyDefeatLoss(ready, rng)
         return loss.state.copy(dungeonRun = say(
             loss.state.dungeonRun.copy(active = false),
@@ -662,12 +721,16 @@ object CommandBattleRules {
         return when (kind) {
             DungeonRules.EGG_KIND -> OwnMonsterRules.hatchEgg(
                 base.copy(eggs = base.eggs + 1), rng)
-            "WARP" -> base.copy(dungeonRun = say(
+            "WARP" -> if (run.trialActive)
+                Phase5Rules.finishTrial(base, "帰還", rng)
+            else base.copy(dungeonRun = say(
                 run.copy(active = false,
                     fx = run.fx + FxEvent(DungeonRules.FX_TELEPORT,
                         run.px, run.py)),
                 "帰還のオーブ！ 街に戻った"))
-            DungeonRules.RETURN_KIND -> base.copy(dungeonRun = say(
+            DungeonRules.RETURN_KIND -> if (run.trialActive)
+                Phase5Rules.finishTrial(base, "帰還", rng)
+            else base.copy(dungeonRun = say(
                 run.copy(active = false, diveGold = 0,
                     diveItems = emptyList(),
                     fx = run.fx + FxEvent(DungeonRules.FX_TELEPORT,
@@ -1069,9 +1132,13 @@ object CommandBattleRules {
         val hp = partyHp(ready)
         val allyBonus = Phase3Rules.allyBonusPercent(
             ready, territoryCellId)
+        val p5 = Phase5Rules.bonuses(ready)
         val own = OwnMonsterRules.party(ready).mapIndexed { i, body ->
             val stats = OwnMonsterRules.stats(body)
-            val maxHp = stats.maxHp * (100 + allyBonus) / 100
+            val maxHp = stats.maxHp *
+                (100 + allyBonus + p5.hpPercent) / 100
+            val elementBonus = if (stats.element == p5.element)
+                p5.elementAttackPercent else 0
             BattleActor(
                 id = "own-" + body.id,
                 bodyId = body.id,
@@ -1081,12 +1148,16 @@ object CommandBattleRules {
                 hp = (hp[body.id] ?: stats.maxHp)
                     .coerceAtMost(maxHp),
                 maxHp = maxHp,
-                attack = (stats.attack * (100 + allyBonus) / 100)
+                attack = (stats.attack *
+                    (100 + allyBonus + p5.attackPercent +
+                        elementBonus) / 100)
                     .coerceAtLeast(1),
-                speed = stats.speed,
+                speed = (stats.speed + p5.speedBonus)
+                    .coerceAtLeast(1),
                 side = "OWN",
                 slotIndex = i,
-                ap = Phase4BattleRules.START_AP
+                ap = Phase4BattleRules.START_AP +
+                    p5.startApBonus
             )
         }
         val enemies = foes.mapIndexed { i, foe ->
@@ -1161,10 +1232,18 @@ object CommandBattleRules {
             rareSpawnId = rareSpawnId,
             allyBonusPercent = allyBonus
         )
+        // Phase 5 trial: charge EP at battle start. The
+        // battle always happens even if the cost exceeds the
+        // remaining EP (floored at 0); the run ends when the
+        // battle resolves. Map battles never charge EP.
+        val epCost = if (run.trialActive && mapKind.isBlank())
+            Phase5Rules.trialEpCost(boss, lord, symbolKind)
+        else 0
         val nextRun = syncParty(ready, run.copy(
             enemies = emptyList(),
             fields = emptyList(),
             battle = battle,
+            trialEp = (run.trialEp - epCost).coerceAtLeast(0),
             fx = emptyList(),
             motions = emptyList()
         ), hp)
@@ -2242,8 +2321,16 @@ object CommandBattleRules {
                     else after.message,
                     dungeonRun = syncParty(after, run.copy(
                         active = false, battle = null,
+                        lastBattleResult = "敗北… 街に戻った",
+                        battleResultSeq =
+                            run.battleResultSeq + 1,
                         fx = fx, motions = motions), hp))
-                if (battle0.mapKind.isNotBlank()) {
+                if (staged.dungeonRun.trialActive) {
+                    // Trial defeat: run ends, everything kept,
+                    // tier rewards still paid. No dive stakes.
+                    Phase5Rules.finishTrial(
+                        staged, "敗北", rng)
+                } else if (battle0.mapKind.isNotBlank()) {
                     staged.copy(dungeonRun = say(
                         staged.dungeonRun,
                         "全員倒れてしまった… 街に戻った"))
@@ -2257,20 +2344,42 @@ object CommandBattleRules {
                                 loss.goldLost, loss.itemsLost)))
                 }
             }
-            "RETURNED" -> next.copy(dungeonRun = say(
-                syncParty(next, run.copy(
-                    active = false, battle = null,
-                    diveGold = 0, diveItems = emptyList(),
-                    fx = fx, motions = motions), hp),
-                "帰還の羽！ 拾ったものを持って街に戻った"))
-            "FLED" -> next.copy(dungeonRun = say(
-                syncParty(next, run.copy(
-                    // Map battles return to town; a fled
-                    // defense stays due until its deadline.
-                    active = battle0.mapKind.isBlank(),
-                    battle = null, encounterGrace = 5,
-                    fx = fx, motions = motions), hp),
-                "バトルから離脱した"))
+            "RETURNED" -> {
+                val staged = next.copy(dungeonRun = say(
+                    syncParty(next, run.copy(
+                        active = false, battle = null,
+                        diveGold = 0, diveItems = emptyList(),
+                        fx = fx, motions = motions), hp),
+                    "帰還の羽！ 拾ったものを持って街に戻った"))
+                if (staged.dungeonRun.trialActive)
+                    Phase5Rules.finishTrial(
+                        staged, "帰還", rng)
+                else staged.copy(dungeonRun =
+                    staged.dungeonRun.copy(
+                        lastBattleResult = "帰還の羽で街に戻った",
+                        battleResultSeq =
+                            staged.dungeonRun.battleResultSeq + 1))
+            }
+            "FLED" -> {
+                val staged = next.copy(dungeonRun = say(
+                    syncParty(next, run.copy(
+                        // Map battles return to town; a fled
+                        // defense stays due until its deadline.
+                        active = battle0.mapKind.isBlank(),
+                        battle = null, encounterGrace = 5,
+                        fx = fx, motions = motions), hp),
+                    "バトルから離脱した"))
+                val noted = staged.copy(dungeonRun =
+                    staged.dungeonRun.copy(
+                        lastBattleResult = "バトルから離脱した",
+                        battleResultSeq =
+                            staged.dungeonRun.battleResultSeq + 1))
+                if (noted.dungeonRun.trialActive &&
+                    noted.dungeonRun.trialEp <= 0)
+                    Phase5Rules.finishTrial(
+                        noted, "終了（EP切れ）", rng)
+                else noted
+            }
             else -> {
                 val nextRound = battle0.round + 1
                 val refreshed = actors.map { a ->
@@ -2330,6 +2439,7 @@ object CommandBattleRules {
     ): QuestState {
         var next = state
         val enemies = actors.filter { it.side == "ENEMY" }
+        val p5 = Phase5Rules.bonuses(next)
         val gold = enemies.sumOf {
             when {
                 it.species == SpeciesCatalog.FINAL_BOSS.name ->
@@ -2338,21 +2448,17 @@ object CommandBattleRules {
                 it.rare -> 90
                 else -> 30
             }
-        }
+        } * (100 + p5.goldPercent) / 100
         val xp = enemies.sumOf {
             if (it.isBoss) 150 + next.dungeonRun.depth * 5
             else 20 + next.dungeonRun.depth * 5
-        }
+        } * (100 + p5.xpPercent) / 100
         val drops = mutableListOf<PartDef>()
         val dropSources = mutableMapOf<String, String>()
-        // Fortune affixes + place drop bonus (Phase 2).
+        // Fortune affixes + place drop bonus (Phase 2), plus
+        // Phase 5 charm / skill-tree drop bonus.
         val today = java.time.LocalDate.now().toEpochDay()
-        val dropBonus = (OwnMonsterRules.party(next)
-            .flatMap { it.slotAffixes.values }
-            .mapNotNull(AffixCatalogue::byId)
-            .sumOf { it.dropBonusPercent } +
-            EnemySourceRules.info(next, today)
-                .dropBonusPercent).coerceAtMost(20)
+        val dropBonus = Phase5Rules.totalDropBonusPercent(next)
         val areaLabel = when (next.dungeonRun.area) {
             "forest" -> "もり"
             "ocean" -> "うみ"
@@ -2628,6 +2734,44 @@ object CommandBattleRules {
                         "【マップ】限定レアを倒した！")
             }
         }
-        return DungeonRules.checkAchievements(next)
+        // Phase 5 charm drops: boss 12%, lord 25%, FOE 8%.
+        val charmChance = when {
+            battle.lord -> 25
+            battle.boss -> 12
+            battle.symbolKind == "FOE" -> 8
+            else -> 0
+        }
+        if (charmChance > 0 &&
+            rng.nextInt(100) < charmChance) {
+            val (granted, charm) =
+                Phase5Rules.grantRandomCharm(next, rng)
+            next = granted
+            if (charm != null) {
+                next = next.copy(dungeonRun = say(
+                    next.dungeonRun,
+                    "お守り「" + charm.name + "」を手に入れた！"))
+            }
+        }
+        next = next.copy(dungeonRun = next.dungeonRun.copy(
+            lastBattleResult = rewardText +
+                if (eggGain > 0) " 素体の卵+1" else "",
+            battleResultSeq =
+                next.dungeonRun.battleResultSeq + 1,
+            trialDefeats = next.dungeonRun.trialDefeats +
+                if (next.dungeonRun.trialActive)
+                    enemies.size else 0,
+            trialBossDefeats =
+                next.dungeonRun.trialBossDefeats +
+                    if (next.dungeonRun.trialActive)
+                        enemies.count { it.isBoss } else 0))
+        next = DungeonRules.checkAchievements(next)
+        // Phase 5 trial: EP exhausted ends the run after the
+        // battle resolves, with tier rewards.
+        if (next.dungeonRun.trialActive &&
+            next.dungeonRun.trialEp <= 0) {
+            return Phase5Rules.finishTrial(
+                next, "終了（EP切れ）", rng)
+        }
+        return next
     }
 }

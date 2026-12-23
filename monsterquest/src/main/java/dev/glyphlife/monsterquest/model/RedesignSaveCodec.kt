@@ -38,7 +38,14 @@ object RedesignSaveCodec {
         val lastPlaceLon: Double = 0.0,
         val discoveredWeaknesses: Set<String> = emptySet(),
         val battleSpeed: Int = 0,
-        val battleTactics: String = ""
+        val battleTactics: String = "",
+        val ownedCharms: Set<String> = emptySet(),
+        val equippedCharm: String = "",
+        val skillTreeNodes: Set<String> = emptySet(),
+        val trialBestScore: Int = 0,
+        val trialBestDepth: Int = 0,
+        val trialRuns: Int = 0,
+        val autoResultMinimal: Boolean = false
     )
 
     private fun bodyJson(body: OwnMonster): JSONObject = JSONObject()
@@ -183,6 +190,17 @@ object RedesignSaveCodec {
             })
             .put("battleSpeed", ready.battleSpeed)
             .put("battleTactics", ready.battleTactics)
+            .put("ownedCharms", JSONArray().apply {
+                ready.ownedCharms.sorted().forEach { put(it) }
+            })
+            .put("equippedCharm", ready.equippedCharm)
+            .put("skillTreeNodes", JSONArray().apply {
+                ready.skillTreeNodes.sorted().forEach { put(it) }
+            })
+            .put("trialBestScore", ready.trialBestScore)
+            .put("trialBestDepth", ready.trialBestDepth)
+            .put("trialRuns", ready.trialRuns)
+            .put("autoResultMinimal", ready.autoResultMinimal)
     }
 
     private fun bodiesFrom(array: JSONArray?): List<OwnMonster> =
@@ -480,7 +498,34 @@ object RedesignSaveCodec {
             battleSpeed = obj.optInt("battleSpeed", 0)
                 .coerceIn(0, 2),
             battleTactics = obj.optString("battleTactics", "")
-                .take(16)
+                .take(16),
+            ownedCharms = obj.optJSONArray("ownedCharms")
+                ?.let { arr ->
+                    (0 until arr.length())
+                        .map { arr.optString(it, "") }
+                        .filter {
+                            CharmCatalogue.byId(it) != null
+                        }.toSet()
+                } ?: emptySet(),
+            equippedCharm = obj.optString("equippedCharm", "")
+                .takeIf { CharmCatalogue.byId(it) != null }
+                ?: "",
+            skillTreeNodes = obj.optJSONArray("skillTreeNodes")
+                ?.let { arr ->
+                    (0 until arr.length())
+                        .map { arr.optString(it, "") }
+                        .filter {
+                            SkillTreeCatalogue.byId(it) != null
+                        }.toSet()
+                } ?: emptySet(),
+            trialBestScore = obj.optInt("trialBestScore", 0)
+                .coerceIn(0, 999999),
+            trialBestDepth = obj.optInt("trialBestDepth", 0)
+                .coerceIn(0, 999),
+            trialRuns = obj.optInt("trialRuns", 0)
+                .coerceIn(0, 999999),
+            autoResultMinimal = obj.optBoolean(
+                "autoResultMinimal", false)
         )
     }
 

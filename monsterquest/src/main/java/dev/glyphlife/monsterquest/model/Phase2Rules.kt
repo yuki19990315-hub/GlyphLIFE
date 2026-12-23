@@ -239,7 +239,7 @@ data class HuntQuest(
     val target: String = "",
     val goal: Int,
     val progress: Int = 0,
-    /** GOLD / EGG / PART. */
+    /** GOLD / EGG / PART / CHARM (Phase 5). */
     val rewardKind: String,
     val rewardAmount: Int = 0,
     val rewardPartId: String = ""
@@ -252,6 +252,7 @@ data class HuntQuest(
         else -> "依頼"
     }
     val rewardLabel: String get() = when (rewardKind) {
+        "CHARM" -> "お守り（ランダム）"
         "EGG" -> "素体の卵 x" + rewardAmount
         "PART" -> "パーツ「" +
             (PartCatalogue.byId(rewardPartId)?.name ?: "?") + "」"
@@ -282,16 +283,16 @@ object HuntQuestRules {
                     SpeciesCatalog.all.size)].name else "",
             goal = goal,
             rewardKind = when {
-                rewardRoll < 55 -> "GOLD"
-                rewardRoll < 80 -> "EGG"
-                else -> "PART"
+                rewardRoll < 45 -> "GOLD"
+                rewardRoll < 65 -> "EGG"
+                rewardRoll < 90 -> "PART"
+                else -> "CHARM"
             },
             rewardAmount = when {
-                rewardRoll < 55 -> 150 + goal * 60
-                rewardRoll < 80 -> 1
+                rewardRoll < 45 -> 150 + goal * 60
                 else -> 1
             },
-            rewardPartId = if (rewardRoll >= 80)
+            rewardPartId = if (rewardRoll in 65 until 90)
                 PartCatalogue.all[rng.nextInt(
                     PartCatalogue.all.size)].id else ""
         )
@@ -341,6 +342,8 @@ object HuntQuestRules {
         var next = ready.copy(
             huntQuests = ready.huntQuests - quest)
         next = when (quest.rewardKind) {
+            "CHARM" -> Phase5Rules.grantRandomCharm(
+                next, rng).first
             "EGG" -> next.copy(eggs =
                 (next.eggs + quest.rewardAmount).coerceAtMost(999))
             "PART" -> {
