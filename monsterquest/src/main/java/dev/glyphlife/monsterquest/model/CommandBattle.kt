@@ -280,7 +280,12 @@ object CommandBattleRules {
      */
     fun exploreStep(
         state: QuestState, dx: Int, dy: Int,
-        rng: Random = Random.Default
+        rng: Random = Random.Default,
+        /** Phase 6: called by the continuous-movement tick on
+         *  logic-tile entry. Symbol contact / wing pass-through
+         *  are distance-based there, and symbols move
+         *  continuously, so both are skipped here. */
+        continuous: Boolean = false
     ): QuestState {
         val before = OwnMonsterRules.ensure(state)
         val runBefore = before.dungeonRun
@@ -289,10 +294,12 @@ object CommandBattleRules {
         val tx = runBefore.px + dx; val ty = runBefore.py + dy
         val faced = runBefore.copy(faceX = dx, faceY = dy)
 
-        // Contact: player steps onto a symbol.
-        val symbol = runBefore.symbols.firstOrNull {
-            it.x == tx && it.y == ty
-        }
+        // Contact: player steps onto a symbol. (Continuous
+        // movement resolves contact by distance instead.)
+        val symbol = if (continuous) null
+            else runBefore.symbols.firstOrNull {
+                it.x == tx && it.y == ty
+            }
         if (symbol != null) {
             // Phase 5 wing trait: pass through the symbol to
             // the tile beyond (never through a boss, never when
@@ -321,7 +328,8 @@ object CommandBattleRules {
                 var next = before.copy(dungeonRun = say(flown,
                     "翼ですり抜けた！"))
                 next = afterPlayerTurn(before, next, rng,
-                    moved = true, depthChanged = false)
+                    moved = true, depthChanged = false,
+                    continuous = continuous)
                 return next
             }
             val behind = runBefore.px == symbol.x - symbol.faceX &&
@@ -349,7 +357,8 @@ object CommandBattleRules {
             var next = before.copy(dungeonRun = say(opened,
                 "壁を壊した！ 近道が開けた"))
             next = afterPlayerTurn(before, next, rng,
-                moved = false, depthChanged = false)
+                moved = false, depthChanged = false,
+                continuous = continuous)
             return next
         }
 
@@ -557,7 +566,8 @@ object CommandBattleRules {
                     run.copy(enemies = emptyList())))
         }
         return afterPlayerTurn(before, next, rng,
-            moved = true, depthChanged = false)
+            moved = true, depthChanged = false,
+            continuous = continuous)
     }
 
     /**
@@ -567,10 +577,11 @@ object CommandBattleRules {
      */
     private fun afterPlayerTurn(before: QuestState,
         stateIn: QuestState, rng: Random, moved: Boolean,
-        depthChanged: Boolean): QuestState {
+        depthChanged: Boolean,
+        continuous: Boolean = false): QuestState {
         var next = stateIn
         var run = next.dungeonRun.copy(enemies = emptyList())
-        if (run.wingCooldown > 0) {
+        if (!continuous && run.wingCooldown > 0) {
             run = run.copy(wingCooldown = run.wingCooldown - 1)
             next = next.copy(dungeonRun = run)
         }
@@ -620,8 +631,9 @@ object CommandBattleRules {
             run.copy(discoveredTraps = discovered))
         next = next.copy(dungeonRun = run)
 
-        // Eggs hatch by walking (Phase 2 stretch).
-        if (moved && next.eggs > 0) {
+        // Eggs hatch by walking (Phase 2 stretch; Phase 6
+        // credits by distance walked in the tick instead).
+        if (!continuous && moved && next.eggs > 0) {
             val progress = next.eggStepProgress + 1
             next = if (progress >= Phase2Rules.EGG_HATCH_STEPS) {
                 val hatched = OwnMonsterRules.hatchEgg(
@@ -632,14 +644,16 @@ object CommandBattleRules {
             run = next.dungeonRun
         }
 
-        if (run.encounterGrace > 0) {
+        if (!continuous && run.encounterGrace > 0) {
             run = run.copy(encounterGrace = run.encounterGrace - 1)
             next = next.copy(dungeonRun = run)
         }
 
         // Symbols move; contact starts a battle. Water without a
-        // water part gives them a second move.
-        val moves = if (waterSlow) 2 else 1
+        // water part gives them a second move. (Phase 6:
+        // symbols steer continuously in the tick, and water
+        // slows the player instead.)
+        val moves = if (continuous) 0 else if (waterSlow) 2 else 1
         repeat(moves) {
             val result = Phase4DungeonRules.moveSymbols(
                 next.dungeonRun, rng)
