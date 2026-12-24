@@ -76,8 +76,19 @@ data class EnemySymbol(
     val faceX: Int = 0, val faceY: Int = 1,
     val kind: String = "NORMAL",
     /** Victory drops the vault key (when no key lies on the floor). */
-    val keyCarrier: Boolean = false
-)
+    val keyCarrier: Boolean = false,
+    /** Phase 6 continuous position in tile units (integer =
+     *  tile centre). [UNSET_POS] means "spawn at tile centre"
+     *  so old constructions / saves need no migration. */
+    val fx: Float = UNSET_POS, val fy: Float = UNSET_POS,
+    /** Continuous facing (unit vector). */
+    val faceFx: Float = 0f, val faceFy: Float = 1f,
+    /** Wander steering state (Phase 6). */
+    val wanderX: Float = 0f, val wanderY: Float = 0f,
+    val wanderTimer: Float = 0f
+) {
+    companion object { const val UNSET_POS = -999f }
+}
 
 /** Phase 4b terrain tile: LAVA (damage unless a fire part is in
  *  the party) or WATER (symbols move twice unless a water part
@@ -168,7 +179,31 @@ data class DungeonRun(
     val wingCooldown: Int = 0,
     /** Phase 5 auto-result summary of the last finished battle. */
     val lastBattleResult: String = "",
-    val battleResultSeq: Int = 0
+    val battleResultSeq: Int = 0,
+    /** Phase 6 continuous player position in tile units
+     *  (integer = tile centre); [EnemySymbol.UNSET_POS] spawns
+     *  at the (px, py) tile centre. px/py stay the logic tile
+     *  (round of the continuous position) so every tile rule
+     *  keeps working unchanged. Session-only like the run. */
+    val posX: Float = EnemySymbol.UNSET_POS,
+    val posY: Float = EnemySymbol.UNSET_POS,
+    /** Continuous facing (unit vector); faceX/faceY keep the
+     *  dominant-axis version for legacy rules / sprite dirs. */
+    val faceFx: Float = 0f, val faceFy: Float = 1f,
+    /** Distance walked toward the next egg-hatch step. */
+    val eggDist: Float = 0f,
+    /** Seconds of contact grace left (floor entry / flee /
+     *  victory / wing pass), converted from encounterGrace. */
+    val graceTimer: Float = 0f,
+    /** Wing pass-through cooldown in tiles of distance. */
+    val wingCooldownDist: Float = 0f,
+    /** Symbol currently being passed through with wings;
+     *  contact with it is suppressed until separation. */
+    val wingPassId: String = "",
+    /** Repeat-hazard (lava) tick timer while standing on it. */
+    val hazardTimer: Float = 0f,
+    /** Throttle for bump messages (vault / breakable / boss). */
+    val bumpCooldown: Float = 0f
 )
 
 object DungeonRules {

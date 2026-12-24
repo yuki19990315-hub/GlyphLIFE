@@ -133,6 +133,7 @@ class MonsterQuestActivity : ComponentActivity() {
             }
             val scope = rememberCoroutineScope()
 
+            var lastSaveMs = 0L
             fun update(next: QuestState) {
                 val fixed=next.copy(
                     inBattle=next.tapRun.phase in listOf(TapPhase.FIGHT,TapPhase.BOSS) ||
@@ -150,12 +151,29 @@ class MonsterQuestActivity : ComponentActivity() {
                     fixed.challenge.opponent?.id==state.challenge.opponent?.id &&
                     fixed.challenge.playerHp==state.challenge.playerHp &&
                     fixed.challenge.combo!=state.challenge.combo
+                // Phase 6 free movement ticks every frame; when
+                // only the dungeon positions moved (same floor,
+                // no battle, same gold/bag/eggs/party HP), save
+                // at most every 2 seconds instead of per frame.
+                val prevRun = state.dungeonRun
+                val nextRun = fixed.dungeonRun
+                val rapidMove = prevRun.active && nextRun.active &&
+                    prevRun.battle == null && nextRun.battle == null &&
+                    prevRun.depth == nextRun.depth &&
+                    prevRun.partyHp == nextRun.partyHp &&
+                    state.tapRun.gold == fixed.tapRun.gold &&
+                    state.bagItems == fixed.bagItems &&
+                    state.eggs == fixed.eggs
                 state = fixed
                 // Serializing the full bestiary for every finger tap causes
                 // dropped input on mid-range phones; checkpoint every 5 hits.
+                val nowMs = System.currentTimeMillis()
                 if((!rapidStrike || fixed.tapRun.combo%5==0) &&
-                    (!fastChallengeStrike || fixed.challenge.combo%5==0))
+                    (!fastChallengeStrike || fixed.challenge.combo%5==0) &&
+                    (!rapidMove || nowMs - lastSaveMs >= 2000L)) {
                     storage.save(fixed)
+                    lastSaveMs = nowMs
+                }
             }
             fun notify(text: String) {
                 status = text

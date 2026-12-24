@@ -58,6 +58,8 @@ import dev.glyphlife.monsterquest.model.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal val DRed = Color(0xFFD71921)
@@ -151,7 +153,8 @@ fun DungeonScreen(
     Box(Modifier.fillMaxSize()) {
         if (state.dungeonRun.active) {
             DungeonField(state, store, revision,
-                { handleState(it) }, onNameStone = { namingOpen = true })
+                { handleState(it) }, onNameStone = { namingOpen = true },
+                paused = namingOpen || transition != null)
         } else {
             TownHome(state, store, revision,
                 { handleState(it) }, onNavigate,
@@ -733,12 +736,12 @@ private fun RecordsPanel(state: QuestState) {
 private fun HowToPanel() {
     Column {
         val lines = listOf(
-            "自分のモンスター最大3体でダンジョンを歩く。敵はフロア上にシンボルで見えていて、触れるとバトル。5階ごとにボスが階段を守る",
-            "シンボルは視界に入ると追いかけてくる。背後から触れると先制攻撃（敵は1ラウンド動けない）、背後から襲われると不意打ち（味方が1ラウンド動けない）",
+            "自分のモンスター最大3体でダンジョンを歩く。左のスティックで全方向に自由移動（斜めもOK、倒し具合で速度が変わる）。敵はフロア上にシンボルで動き回っていて、触れるとバトル。5階ごとにボスが階段を守る",
+            "シンボルは視界に入ると追いかけてくる（♛FOEは少し遅い）。背後から触れると先制攻撃（敵は1ラウンド動けない）、背後から襲われると不意打ち（味方が1ラウンド動けない）。敵の向きが変わる前に背後を取ろう",
             "◆はパーツ確定持ち、♛は徘徊する強敵（FOE）。FOEは強いが倒すと接辞付きパーツ確定。避けて通るのも正解",
-            "敵の数: フロアに4〜7体。倒しても歩いていると新しい敵が湧く（上限まで、12歩ごと）",
+            "敵の数: フロアに4〜7体。倒しても歩いていると新しい敵が湧く（上限まで）。溶岩の上に立ち続けるとダメージを受け続ける。水場では足が遅くなる",
             "視界: 入った部屋と周囲が見え、探索済みは薄く残る。敵は視界内だけ見える。右上のミニマップに探索済み地形・階段・アイテム・宝物庫が出る",
-            "マスをタップすると自動で歩く。敵が見えた／ワナ発見／アイテム／階段／分岐などで自動停止する",
+            "マスをタップすると自動で歩く。敵が見えた／ワナ発見／アイテム／階段／分岐などで自動停止する。スティックを倒すと自動移動は止まる",
             "鍵付き宝物庫: 鍵はフロアに落ちているか◆の敵が落とす。開けると金と接辞付きパーツ",
             "ひび割れた壁は爪・ハンマー等のパーツを継いだ体がいると壊せる（近道。必須経路ではない）",
             "溶岩は炎パーツ、水場は水パーツを継いだ体がいると無効化できる。なくても必須経路は通れる",
@@ -792,7 +795,7 @@ private fun HowToPanel() {
             "ドロップ予告: 敵シンボルに◇%バッジが出て、画面下に近い敵の落とすパーツ候補と確率が出る。戦う相手を選んでから触れよう。ボスは着けているパーツから1つ確定",
             "お守り: 継ぎ足し6スロットとは別に、パーティ全体で1枠だけ付け替え自由の一時効果。町のお守り・スキル画面で装備・購入できる。ボス・主・FOE・依頼・試練でも手に入る",
             "スキルツリー: 攻撃／防御／探索の永続パッシブ。ポイントは殿堂入り・領地・実績・試練ベスト・ボス討伐で増える。振り直しは1000G",
-            "探索特性: 翼パーツで敵シンボルをすり抜け（15歩クールダウン、ボスは不可）、脚・尻尾パーツで自動移動が速く、ランタンの瞳・フクロウの目で視界が広がる。どれも必須ではない",
+            "探索特性: 翼パーツで敵シンボルをすり抜け（距離15マス分クールダウン、ボスは不可）、脚・尻尾パーツで移動が速く、ランタンの瞳・フクロウの目で視界が広がる。どれも必須ではない",
             "オート結果の最小表示: お守り・スキル画面でONにすると、さくせんオートの演出を飛ばして勝敗・ドロップ・経験値の結果だけが1タップで閉じられる形で出る"
         )
         for (line in lines) {
@@ -1474,46 +1477,116 @@ private fun WeaponShopPanel(state: QuestState, onState: (QuestState) -> Unit) {
 private fun DungeonField(
     state: QuestState, store: MonsterArtworkStore, revision: Int,
     onState: (QuestState) -> Unit,
-    onNameStone: () -> Unit = {}
+    onNameStone: () -> Unit = {},
+    /** Naming dialog / screen transition: freeze the world. */
+    paused: Boolean = false
 ) {
     val run = state.dungeonRun
     var bagOpen by remember { mutableStateOf(false) }
-    // Phase 4b tap auto-move: path of tiles, stepped on a timer
-    // through the normal exploreStep so symbols/traps/terrain
-    // all resolve; stops on Phase4DungeonRules.autoStopReason.
+    // Phase 6 free movement: analog joystick (left) plus tap
+    // auto-move as the secondary control. The frame loop ticks
+    // Phase6Rules; it pauses in battle, dialogs and transitions.
     var autoPath by remember {
         mutableStateOf<List<Pair<Int, Int>>>(emptyList())
     }
+    var joyX by remember { mutableFloatStateOf(0f) }
+    var joyY by remember { mutableFloatStateOf(0f) }
+    var merchantDismissed by remember(run.depth) {
+        mutableStateOf(false)
+    }
+    var shownResultSeq by remember {
+        mutableStateOf(run.battleResultSeq)
+    }
+    // Follower trail: recent player positions, newest first.
+    val trail = remember { mutableListOf<Pair<Float, Float>>() }
+    var trailDepth by remember { mutableIntStateOf(-1) }
     val latestState by rememberUpdatedState(state)
-    LaunchedEffect(autoPath.isNotEmpty()) {
-        while (autoPath.isNotEmpty()) {
-            // Phase 5 dash trait (legs/tail parts or tree).
-            delay(if (Phase5Rules.hasDashTrait(latestState))
-                80 else 150)
+    val pausedNow by rememberUpdatedState(paused || bagOpen)
+    LaunchedEffect(Unit) {
+        var lastMs = withFrameMillis { it }
+        var accum = 0f
+        while (true) {
+            val frameMs = withFrameMillis { it }
+            val dt = ((frameMs - lastMs) / 1000f)
+                .coerceIn(0f, 0.1f)
+            lastMs = frameMs
             val cur = latestState
-            val runCur = cur.dungeonRun
-            if (!runCur.active || runCur.battle != null) {
-                autoPath = emptyList(); break
+            val r = cur.dungeonRun
+            if (!r.active || r.battle != null || pausedNow) {
+                accum = 0f; continue
             }
-            val target = autoPath.first()
-            val dx = target.first - runCur.px
-            val dy = target.second - runCur.py
-            if (kotlin.math.abs(dx) + kotlin.math.abs(dy) != 1) {
-                autoPath = emptyList(); break
+            val ev = r.event
+            val merchantOpen = ev != null &&
+                ev.kind == "MERCHANT" && !ev.done &&
+                r.px == ev.x && r.py == ev.y && !merchantDismissed
+            val resultOpen = cur.autoResultMinimal &&
+                cur.battleTactics.isNotEmpty() &&
+                r.battleResultSeq != shownResultSeq &&
+                r.lastBattleResult.isNotBlank()
+            if (merchantOpen || resultOpen) {
+                accum = 0f; continue
             }
-            val next = CommandBattleRules.exploreStep(cur, dx, dy)
+            var ix = joyX; var iy = joyY
+            var auto = false
+            if (ix == 0f && iy == 0f && autoPath.isNotEmpty()) {
+                auto = true
+                while (autoPath.isNotEmpty()) {
+                    val t = autoPath.first()
+                    val d = hypot(
+                        t.first - Phase6Rules.playerX(r),
+                        t.second - Phase6Rules.playerY(r))
+                    if (d < 0.12f) autoPath = autoPath.drop(1)
+                    else break
+                }
+                if (autoPath.isNotEmpty()) {
+                    val t = autoPath.first()
+                    val v = Phase6Rules.autoInput(r, t.first, t.second)
+                    ix = v.x; iy = v.y
+                }
+            }
+            // Idle with no symbol near: tick at 10 Hz (wander
+            // still moves) instead of every frame.
+            val nearSymbol = r.symbols.any {
+                hypot(Phase6Rules.symbolX(it) -
+                        Phase6Rules.playerX(r),
+                    Phase6Rules.symbolY(it) -
+                        Phase6Rules.playerY(r)) < 8f
+            }
+            accum += dt
+            if (ix == 0f && iy == 0f && !nearSymbol &&
+                accum < 0.1f) continue
+            val stepDt = accum; accum = 0f
+            val beforeRun = r
+            val next = Phase6Rules.tick(cur, ix, iy, stepDt,
+                autoMove = auto)
+            val nr = next.dungeonRun
+            if (trailDepth != nr.depth) {
+                trail.clear(); trailDepth = nr.depth
+            }
+            trail.add(0, Phase6Rules.playerX(nr) to
+                Phase6Rules.playerY(nr))
+            while (trail.size > 90)
+                trail.removeAt(trail.lastIndex)
             onState(next)
-            val stop = Phase4DungeonRules.autoStopReason(
-                runCur, next.dungeonRun)
-            autoPath = if (stop != null) emptyList()
-                else autoPath.drop(1)
+            if (auto) {
+                when {
+                    !nr.active || nr.battle != null ||
+                        nr.depth != beforeRun.depth ->
+                        autoPath = emptyList()
+                    nr.px != beforeRun.px || nr.py != beforeRun.py -> {
+                        val stop = Phase4DungeonRules
+                            .autoStopReason(beforeRun, nr)
+                        if (stop != null) autoPath = emptyList()
+                        else while (autoPath.isNotEmpty() &&
+                            autoPath.first() == (nr.px to nr.py))
+                            autoPath = autoPath.drop(1)
+                    }
+                }
+            }
         }
     }
     // The merchant dialog opens while the leader stands on the
     // merchant's tile; leaving the tile re-arms it for next time.
-    var merchantDismissed by remember(run.depth) {
-        mutableStateOf(false)
-    }
     LaunchedEffect(run.px, run.py, run.event?.done) {
         val e = run.event
         if (e == null || run.px != e.x || run.py != e.y)
@@ -1695,12 +1768,21 @@ private fun DungeonField(
                     maxHeight / vh.toFloat()).toPx()
             }
             val tileDp = minOf(maxWidth / vw, maxHeight / vh)
-            val camX = (run.px - vw / 2)
-                .coerceIn(0, DungeonRules.MAP_W - vw)
-            val camY = (run.py - vh / 2)
-                .coerceIn(0, DungeonRules.MAP_H - vh)
-            fun sx(cx: Int) = (cx - camX) * tilePx
-            fun sy(cy: Int) = (cy - camY) * tilePx
+            // Phase 6 smooth camera following the continuous
+            // player position; sx/sy give a tile's top-left,
+            // sfx/sfy a continuous position's centre.
+            val playerFx = Phase6Rules.playerX(run)
+            val playerFy = Phase6Rules.playerY(run)
+            val camFx = (playerFx - vw / 2)
+                .coerceIn(0f, (DungeonRules.MAP_W - vw).toFloat())
+            val camFy = (playerFy - vh / 2)
+                .coerceIn(0f, (DungeonRules.MAP_H - vh).toFloat())
+            val camX = floor(camFx).toInt()
+            val camY = floor(camFy).toInt()
+            fun sx(cx: Int) = (cx - camFx) * tilePx
+            fun sy(cy: Int) = (cy - camFy) * tilePx
+            fun sfx(fx: Float) = (fx - camFx + 0.5f) * tilePx
+            fun sfy(fy: Float) = (fy - camFy + 0.5f) * tilePx
             val visibleCells = remember(run.grid, run.px, run.py,
                 run.torchTurns, run.depth) {
                 Phase4DungeonRules.visibleCells(run)
@@ -1763,20 +1845,33 @@ private fun DungeonField(
                 ).asImageBitmap()
             }
             Canvas(Modifier.fillMaxSize()) {
+                val srcX = (camFx * DungeonTiles.CELL).toInt()
+                val srcY = (camFy * DungeonTiles.CELL).toInt()
+                val srcW = minOf((vw + 1) * DungeonTiles.CELL,
+                    DungeonRules.MAP_W * DungeonTiles.CELL - srcX)
+                val srcH = minOf((vh + 1) * DungeonTiles.CELL,
+                    DungeonRules.MAP_H * DungeonTiles.CELL - srcY)
                 drawImage(
                     image = mapBitmap,
-                    srcOffset = IntOffset(camX * DungeonTiles.CELL,
-                        camY * DungeonTiles.CELL),
-                    srcSize = IntSize(vw * DungeonTiles.CELL,
-                        vh * DungeonTiles.CELL),
-                    dstOffset = IntOffset(0, 0),
-                    dstSize = IntSize((vw * tilePx).toInt(),
-                        (vh * tilePx).toInt()),
+                    srcOffset = IntOffset(srcX, srcY),
+                    srcSize = IntSize(srcW, srcH),
+                    dstOffset = IntOffset(
+                        (-(camFx * DungeonTiles.CELL - srcX) /
+                            DungeonTiles.CELL * tilePx)
+                            .roundToInt(),
+                        (-(camFy * DungeonTiles.CELL - srcY) /
+                            DungeonTiles.CELL * tilePx)
+                            .roundToInt()),
+                    dstSize = IntSize(
+                        (srcW.toFloat() / DungeonTiles.CELL *
+                            tilePx).roundToInt(),
+                        (srcH.toFloat() / DungeonTiles.CELL *
+                            tilePx).roundToInt()),
                     filterQuality = FilterQuality.None)
-                for (gy in camY until camY + vh) {
+                for (gy in camY - 1..camY + vh) {
                     if (gy !in run.grid.indices) continue
                     val row = run.grid[gy]
-                    for (gx in camX until camX + vw) {
+                    for (gx in camX - 1..camX + vw) {
                         if (gx !in row.indices) continue
                         if (row[gx] != '>') continue
                         if (!cellVisible(gx, gy)) continue
@@ -1806,8 +1901,8 @@ private fun DungeonField(
                     }
                 }
                 for (f in run.fields) {
-                    if (f.x !in camX until camX + vw ||
-                        f.y !in camY until camY + vh) continue
+                    if (f.x !in camX - 1..camX + vw ||
+                        f.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(f.x, f.y)) continue
                     val x0 = sx(f.x); val y0 = sy(f.y)
                     val baseCol = when (f.kind) {
@@ -1831,8 +1926,8 @@ private fun DungeonField(
                 }
                 for (t in run.traps) {
                     if (t.kind != "ALTAR") continue
-                    if (t.x !in camX until camX + vw ||
-                        t.y !in camY until camY + vh) continue
+                    if (t.x !in camX - 1..camX + vw ||
+                        t.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(t.x, t.y)) continue
                     val cx0 = sx(t.x) + tilePx / 2
                     val cy0 = sy(t.y) + tilePx / 2
@@ -1849,8 +1944,8 @@ private fun DungeonField(
                         else Color(0xFFFFC107))
                 }
                 for (item in run.items) {
-                    if (item.x !in camX until camX + vw ||
-                        item.y !in camY until camY + vh) continue
+                    if (item.x !in camX - 1..camX + vw ||
+                        item.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(item.x, item.y)) continue
                     val x0 = sx(item.x); val y0 = sy(item.y)
                     val ilv = if (dark) DungeonLight.level(
@@ -1897,8 +1992,8 @@ private fun DungeonField(
                 }
                 // Phase 4b terrain: lava / water tiles.
                 for (t in run.terrain) {
-                    if (t.x !in camX until camX + vw ||
-                        t.y !in camY until camY + vh) continue
+                    if (t.x !in camX - 1..camX + vw ||
+                        t.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(t.x, t.y) &&
                         Phase4DungeonRules.code(t.x, t.y)
                             !in run.explored) continue
@@ -1923,8 +2018,8 @@ private fun DungeonField(
                 }
                 // Phase 4b locked vault.
                 run.vault?.let { v ->
-                    if (v.x in camX until camX + vw &&
-                        v.y in camY until camY + vh &&
+                    if (v.x in camX - 1..camX + vw &&
+                        v.y in camY - 1..camY + vh &&
                         (cellVisible(v.x, v.y) ||
                             Phase4DungeonRules.code(v.x, v.y)
                                 in run.explored)) {
@@ -1949,8 +2044,8 @@ private fun DungeonField(
                 for (c in run.breakables) {
                     val bx = Phase4DungeonRules.codeX(c)
                     val by = Phase4DungeonRules.codeY(c)
-                    if (bx !in camX until camX + vw ||
-                        by !in camY until camY + vh) continue
+                    if (bx !in camX - 1..camX + vw ||
+                        by !in camY - 1..camY + vh) continue
                     if (!cellVisible(bx, by) && c !in run.explored)
                         continue
                     val x0 = sx(bx); val y0 = sy(by)
@@ -1971,8 +2066,8 @@ private fun DungeonField(
                 for (c in run.discoveredTraps) {
                     val tx2 = Phase4DungeonRules.codeX(c)
                     val ty2 = Phase4DungeonRules.codeY(c)
-                    if (tx2 !in camX until camX + vw ||
-                        ty2 !in camY until camY + vh) continue
+                    if (tx2 !in camX - 1..camX + vw ||
+                        ty2 !in camY - 1..camY + vh) continue
                     if (!cellVisible(tx2, ty2)) continue
                     val x0 = sx(tx2); val y0 = sy(ty2)
                     val path = Path()
@@ -1987,9 +2082,9 @@ private fun DungeonField(
                 }
                 // Phase 4b visibility: unexplored is black,
                 // explored-but-not-visible is dimmed memory.
-                for (gy in camY until camY + vh) {
+                for (gy in camY - 1..camY + vh) {
                     if (gy !in run.grid.indices) continue
-                    for (gx in camX until camX + vw) {
+                    for (gx in camX - 1..camX + vw) {
                         if (gx !in 0 until DungeonRules.MAP_W)
                             continue
                         val c = Phase4DungeonRules.code(gx, gy)
@@ -2005,8 +2100,8 @@ private fun DungeonField(
             }
             // Phase 4b symbol encounters: visible enemies only.
             for (sym in run.symbols) {
-                if (sym.x !in camX until camX + vw ||
-                    sym.y !in camY until camY + vh) continue
+                if (sym.x !in camX - 1..camX + vw ||
+                    sym.y !in camY - 1..camY + vh) continue
                 if (!cellVisible(sym.x, sym.y)) continue
                 val escale = when {
                     DungeonRules.isFinalBoss(sym.foe) -> 2.2f
@@ -2014,12 +2109,14 @@ private fun DungeonField(
                     sym.kind == "BOSS" -> 1.75f
                     else -> 1.3f
                 }
+                val symFx = Phase6Rules.symbolX(sym)
+                val symFy = Phase6Rules.symbolY(sym)
                 MonsterStaticSprite(sym.foe,
                     Modifier.size(tileDp * escale).offset {
                         IntOffset(
-                            (sx(sym.x) - tilePx * (escale - 1f) / 2)
+                            (sfx(symFx) - tilePx * escale / 2)
                                 .roundToInt(),
-                            (sy(sym.y) - tilePx * (escale - 1f) / 2)
+                            (sfy(symFy) - tilePx * escale / 2)
                                 .roundToInt())
                     }, store, revision,
                     direction = dirOf(sym.faceX, sym.faceY),
@@ -2041,9 +2138,9 @@ private fun DungeonField(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.offset {
                             IntOffset(
-                                (sx(sym.x) + tilePx * 0.36f)
+                                (sfx(symFx) - tilePx * 0.14f)
                                     .roundToInt(),
-                                (sy(sym.y) - tilePx * 0.34f)
+                                (sfy(symFy) - tilePx * 0.84f)
                                     .roundToInt())
                         })
                 }
@@ -2053,8 +2150,8 @@ private fun DungeonField(
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.offset {
                         IntOffset(
-                            (sx(sym.x) - tilePx * 0.1f).roundToInt(),
-                            (sy(sym.y) + tilePx * 0.86f)
+                            (sfx(symFx) - tilePx * 0.6f).roundToInt(),
+                            (sfy(symFy) + tilePx * 0.36f)
                                 .roundToInt())
                     })
                 // Phase 5 drop preview badge.
@@ -2070,25 +2167,36 @@ private fun DungeonField(
                                 RoundedCornerShape(3.dp))
                             .offset {
                                 IntOffset(
-                                    (sx(sym.x) - tilePx * 0.34f)
+                                    (sfx(symFx) - tilePx * 0.84f)
                                         .roundToInt(),
-                                    (sy(sym.y) - tilePx * 0.34f)
+                                    (sfy(symFy) - tilePx * 0.84f)
                                         .roundToInt())
                             }
                             .padding(horizontal = 2.dp))
                 }
             }
-            for (f in run.followers) {
+            for ((fi, f) in run.followers.withIndex()) {
                 if (f.hp <= 0) continue
-                if (f.x !in camX until camX + vw ||
-                    f.y !in camY until camY + vh) continue
+                // Trail-following: each follower stands where
+                // the leader was a moment ago.
+                val tPos = trail.getOrNull((fi + 1) * 20)
+                    ?: (playerFx to playerFy)
+                if (tPos.first < camFx - 1.5f ||
+                    tPos.first > camFx + vw + 0.5f ||
+                    tPos.second < camFy - 1.5f ||
+                    tPos.second > camFy + vh + 0.5f) continue
                 val fMotion = motionAt(f.x, f.y)
                 MonsterStaticSprite(f.monster,
                     Modifier.size(tileDp * 1.3f).offset {
-                        IntOffset((sx(f.x) - tilePx * 0.15f).roundToInt(),
-                            (sy(f.y) - tilePx * 0.15f).roundToInt())
+                        IntOffset(
+                            (sfx(tPos.first) - tilePx * 0.65f)
+                                .roundToInt(),
+                            (sfy(tPos.second) - tilePx * 0.65f)
+                                .roundToInt())
                     }, store, revision,
-                    direction = dirOf(run.px - f.x, run.py - f.y),
+                    direction = dirOf(
+                        (playerFx - tPos.first).roundToInt(),
+                        (playerFy - tPos.second).roundToInt()),
                     shadeLevel = if (dark) DungeonLight.level(
                         f.x - run.px, f.y - run.py, lightRadius) else 0,
                     animated = true,
@@ -2100,8 +2208,8 @@ private fun DungeonField(
             // itself (it carries the species).
             for (a in activeMotions) {
                 if (a.motion != DungeonRules.MOTION_DOWN) continue
-                if (a.x !in camX until camX + vw ||
-                    a.y !in camY until camY + vh) continue
+                if (a.x !in camX - 1..camX + vw ||
+                    a.y !in camY - 1..camY + vh) continue
                 if (run.enemies.any { it.x == a.x && it.y == a.y })
                     continue
                 if (run.followers.any {
@@ -2126,8 +2234,8 @@ private fun DungeonField(
             // The floor's event NPC (merchant / lost monster):
             // a friendly sprite that never moves or fights.
             run.event?.let { ev ->
-                if (!ev.done && ev.x in camX until camX + vw &&
-                    ev.y in camY until camY + vh &&
+                if (!ev.done && ev.x in camX - 1..camX + vw &&
+                    ev.y in camY - 1..camY + vh &&
                     cellVisible(ev.x, ev.y)) {
                     val def = SpeciesCatalog.all
                         .firstOrNull { it.name == ev.species }
@@ -2167,8 +2275,11 @@ private fun DungeonField(
             val pMotion = motionAt(run.px, run.py)
             MonsterStaticSprite(playerWild,
                 Modifier.size(tileDp * 1.45f).offset {
-                    IntOffset((sx(run.px) - tilePx * 0.225f).roundToInt(),
-                        (sy(run.py) - tilePx * 0.225f).roundToInt())
+                    IntOffset(
+                        (sfx(playerFx) - tilePx * 0.725f)
+                            .roundToInt(),
+                        (sfy(playerFy) - tilePx * 0.725f)
+                            .roundToInt())
                 }, store, revision,
                 direction = dirOf(run.faceX, run.faceY),
                 motion = pMotion?.motion,
@@ -2177,8 +2288,8 @@ private fun DungeonField(
             Canvas(Modifier.fillMaxSize()) {
                 for (e in run.enemies) {
                     if (e.hp <= 0 || e.hp >= e.foe.maxHp) continue
-                    if (e.x !in camX until camX + vw ||
-                        e.y !in camY until camY + vh) continue
+                    if (e.x !in camX - 1..camX + vw ||
+                        e.y !in camY - 1..camY + vh) continue
                     val x0 = sx(e.x); val y0 = sy(e.y)
                     val frac = e.hp / e.foe.maxHp.toFloat()
                     drawRect(Color(0xFF262626),
@@ -2191,11 +2302,12 @@ private fun DungeonField(
                 // Rare specimens sparkle: a gold diamond overhead.
                 for (e in run.symbols) {
                     if (!e.foe.rare) continue
-                    if (e.x !in camX until camX + vw ||
-                        e.y !in camY until camY + vh) continue
+                    if (e.x !in camX - 1..camX + vw ||
+                        e.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(e.x, e.y)) continue
-                    val cx0 = sx(e.x) + tilePx / 2
-                    val cy0 = sy(e.y) - tilePx * 0.16f
+                    val cx0 = sfx(Phase6Rules.symbolX(e))
+                    val cy0 = sfy(Phase6Rules.symbolY(e)) -
+                        tilePx * 0.66f
                     val r = tilePx * 0.13f
                     val path = Path()
                     path.moveTo(cx0, cy0 - r)
@@ -2209,27 +2321,32 @@ private fun DungeonField(
                 // reads as an enemy.
                 run.event?.let { ev ->
                     if (!ev.done && ev.kind == "MERCHANT" &&
-                        ev.x in camX until camX + vw &&
-                        ev.y in camY until camY + vh) {
+                        ev.x in camX - 1..camX + vw &&
+                        ev.y in camY - 1..camY + vh) {
                         drawCircle(Color(0xFFFFC107),
                             radius = tilePx * 0.47f,
-                            center = Offset(sx(ev.x) + tilePx / 2,
-                                sy(ev.y) + tilePx / 2),
+                            center = Offset(
+                                sfx(ev.x.toFloat()),
+                                sfy(ev.y.toFloat())),
                             style = Stroke(width = 3f))
                     }
                 }
-                val px0 = sx(run.px); val py0 = sy(run.py)
+                val pcx = sfx(playerFx); val pcy = sfy(playerFy)
                 drawCircle(Color(0xFFF5F5F5), radius = tilePx * 0.34f,
-                    center = Offset(px0 + tilePx / 2, py0 + tilePx * 0.82f),
+                    center = Offset(pcx, pcy + tilePx * 0.32f),
                     style = Stroke(width = 2f))
-                val fx = px0 + tilePx / 2 + run.faceX * tilePx * 0.62f
-                val fy = py0 + tilePx / 2 + run.faceY * tilePx * 0.62f
+                val fx = pcx + run.faceFx * tilePx * 0.62f
+                val fy = pcy + run.faceFy * tilePx * 0.62f
                 val path = Path().apply {
                     moveTo(fx, fy)
-                    lineTo(fx - tilePx * 0.14f - run.faceY * tilePx * 0.1f,
-                        fy - tilePx * 0.14f - run.faceX * tilePx * 0.1f)
-                    lineTo(fx + tilePx * 0.14f - run.faceY * tilePx * 0.1f,
-                        fy + tilePx * 0.14f - run.faceX * tilePx * 0.1f)
+                    lineTo(fx - run.faceFx * tilePx * 0.2f -
+                            run.faceFy * tilePx * 0.12f,
+                        fy - run.faceFy * tilePx * 0.2f +
+                            run.faceFx * tilePx * 0.12f)
+                    lineTo(fx - run.faceFx * tilePx * 0.2f +
+                            run.faceFy * tilePx * 0.12f,
+                        fy - run.faceFy * tilePx * 0.2f -
+                            run.faceFx * tilePx * 0.12f)
                     close()
                 }
                 drawPath(path, DRed)
@@ -2237,8 +2354,8 @@ private fun DungeonField(
                 // explosions, poison ticks and shocks, drawn at
                 // twice tile size around the trigger cell.
                 for (a in activeFx) {
-                    if (a.x !in camX until camX + vw ||
-                        a.y !in camY until camY + vh) continue
+                    if (a.x !in camX - 1..camX + vw ||
+                        a.y !in camY - 1..camY + vh) continue
                     val frames = fxBitmaps[a.kind] ?: continue
                     if (frames.isEmpty()) continue
                     val idx = ((fxNow - a.startMs) /
@@ -2271,15 +2388,17 @@ private fun DungeonField(
             }
             // Phase 4b tap auto-move + minimap.
             val latestRun by rememberUpdatedState(run)
+            val latestCamFx by rememberUpdatedState(camFx)
+            val latestCamFy by rememberUpdatedState(camFy)
             Box(Modifier.fillMaxSize()
-                .pointerInput(camX, camY, tilePx) {
+                .pointerInput(tilePx) {
                     detectTapGestures { offset ->
                         val r = latestRun
                         if (r.battle == null && r.active) {
-                            val gx = camX +
-                                (offset.x / tilePx).toInt()
-                            val gy = camY +
-                                (offset.y / tilePx).toInt()
+                            val gx = floor(latestCamFx +
+                                offset.x / tilePx).toInt()
+                            val gy = floor(latestCamFy +
+                                offset.y / tilePx).toInt()
                             autoPath = Phase4DungeonRules
                                 .findPath(r, gx, gy)
                         }
@@ -2352,12 +2471,13 @@ private fun DungeonField(
                         radius = if (sym.kind == "FOE" ||
                             sym.kind == "BOSS") cw * 0.8f
                         else cw * 0.55f,
-                        center = Offset(sym.x * cw + cw / 2,
-                            sym.y * ch + ch / 2))
+                        center = Offset(
+                            (Phase6Rules.symbolX(sym) + 0.5f) * cw,
+                            (Phase6Rules.symbolY(sym) + 0.5f) * ch))
                 }
                 drawCircle(Color.White, radius = cw * 0.7f,
-                    center = Offset(run.px * cw + cw / 2,
-                        run.py * ch + ch / 2))
+                    center = Offset((playerFx + 0.5f) * cw,
+                        (playerFy + 0.5f) * ch))
             }
             if (bagOpen) {
                 BagPanel(state,
@@ -2452,9 +2572,6 @@ private fun DungeonField(
         }
         // Phase 5 auto-result minimal: one-tap summary after a
         // tactics-auto battle finishes.
-        var shownResultSeq by remember {
-            mutableStateOf(run.battleResultSeq)
-        }
         if (state.autoResultMinimal &&
             state.battleTactics.isNotEmpty() &&
             run.battle == null &&
@@ -2475,18 +2592,56 @@ private fun DungeonField(
         Row(Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                StepPad("▲") { autoPath = emptyList(); onState(CommandBattleRules.exploreStep(state, 0, -1)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StepPad("◀") { autoPath = emptyList(); onState(CommandBattleRules.exploreStep(state, -1, 0)) }
-                    Box(Modifier.size(52.dp),
-                        contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(7.dp)
-                            .background(DRed, CircleShape))
-                    }
-                    StepPad("▶") { autoPath = emptyList(); onState(CommandBattleRules.exploreStep(state, 1, 0)) }
+            // Phase 6 virtual joystick: drag in any direction
+            // (analog speed, diagonals included).
+            Box(
+                Modifier.size(156.dp)
+                    .background(Color(0xFF161616), CircleShape)
+                    .border(1.dp, DLine, CircleShape)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            autoPath = emptyList()
+                            val center = Offset(size.width / 2f,
+                                size.height / 2f)
+                            fun update(pos: Offset) {
+                                val v = Phase6Rules.joystick(
+                                    pos.x - center.x,
+                                    pos.y - center.y,
+                                    size.width / 2f)
+                                joyX = v.x; joyY = v.y
+                            }
+                            update(down.position)
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id }
+                                    ?: break
+                                if (!change.pressed) break
+                                update(change.position)
+                                change.consume()
+                            }
+                            joyX = 0f; joyY = 0f
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier.offset {
+                        IntOffset(
+                            (joyX * 44.dp.toPx()).roundToInt(),
+                            (joyY * 44.dp.toPx()).roundToInt())
+                    }.size(56.dp)
+                        .background(DRed, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(7.dp)
+                        .background(Color.White, CircleShape))
                 }
-                StepPad("▼") { autoPath = emptyList(); onState(CommandBattleRules.exploreStep(state, 0, 1)) }
+                Text("移動", color = DMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row {
@@ -2503,7 +2658,7 @@ private fun DungeonField(
                 Spacer(Modifier.height(10.dp))
                 Text(if (run.battle != null) "バトル中"
                     else if (autoPath.isNotEmpty()) "自動移動中…"
-                    else "敵に触れるとバトル／タップで自動移動",
+                    else "スティックで自由移動／マスタップで自動移動",
                     color = DMuted,
                     style = MaterialTheme.typography.labelSmall)
             }
@@ -3595,36 +3750,6 @@ private fun dirOf(dx: Int, dy: Int):
     dy > 0 -> dev.glyphlife.monsterquest.pixel.SpriteDir.DOWN
     dx < 0 -> dev.glyphlife.monsterquest.pixel.SpriteDir.LEFT
     else -> dev.glyphlife.monsterquest.pixel.SpriteDir.RIGHT
-}
-
-@Composable
-private fun StepPad(label: String, sizeDp: Int = 52, onStep: () -> Unit) {
-    val latest = rememberUpdatedState(onStep)
-    val scope = rememberCoroutineScope()
-    var job by remember { mutableStateOf<Job?>(null) }
-    Box(
-        Modifier.size(sizeDp.dp)
-            .background(Color(0xFF161616), RoundedCornerShape(8.dp))
-            .pointerInput(label) {
-                awaitEachGesture {
-                    awaitFirstDown()
-                    latest.value()
-                    job = scope.launch {
-                        delay(300)
-                        while (true) {
-                            latest.value()
-                            delay(220)
-                        }
-                    }
-                    waitForUpOrCancellation()
-                    job?.cancel()
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = DText,
-            style = MaterialTheme.typography.titleLarge)
-    }
 }
 
 @Composable

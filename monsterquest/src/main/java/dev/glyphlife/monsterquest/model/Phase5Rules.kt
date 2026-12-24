@@ -150,7 +150,7 @@ object SkillTreeCatalogue {
             "経験値+10%、ゴールド+10%", 2,
             xpPercent = 10, goldPercent = 10),
         SkillNodeDef("exp4", "EXP", 4, "疾走の極意",
-            "ドロップ率+3%、試練EP+3、自動移動が速い", 3,
+            "ドロップ率+3%、試練EP+3、移動が速い", 3,
             dropBonusPercent = 3, epBonus = 3, dash = true)
     )
 
@@ -556,9 +556,9 @@ object Phase5Rules {
         val out = mutableListOf<String>()
         if (hasWingTrait(state))
             out += "翼: 敵シンボルをすり抜けられる" +
-                "（クールダウン" + WING_COOLDOWN_STEPS + "歩）"
+                "（クールダウン距離" + WING_COOLDOWN_STEPS + "マス分）"
         if (hasDashTrait(state))
-            out += "脚・尻尾: 自動移動が速い"
+            out += "脚・尻尾: 移動が速い"
         val sight = sightBonus(state)
         if (sight > 0)
             out += "ランタン・フクロウの目: 視界+" + sight
