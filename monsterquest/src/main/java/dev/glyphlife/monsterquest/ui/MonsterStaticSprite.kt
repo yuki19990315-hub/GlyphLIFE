@@ -18,9 +18,7 @@ import dev.glyphlife.monsterquest.pixel.DotomataArt
 import dev.glyphlife.monsterquest.pixel.EnemyArt
 import dev.glyphlife.monsterquest.pixel.GbaMonsterArtStandard
 import dev.glyphlife.monsterquest.pixel.MonsterDesign
-import dev.glyphlife.monsterquest.pixel.HdEnemyArt
 import dev.glyphlife.monsterquest.pixel.PixelAssetPipeline
-import dev.glyphlife.monsterquest.pixel.SpriteDir
 import kotlinx.coroutines.delay
 
 /**
@@ -58,37 +56,6 @@ fun MonsterStaticSprite(
                 frameIdx = (frameIdx + 1) % n
             }
         }
-    }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // HD enemy art (256px generated sprites) wins over the 64x64
-    // pipeline for catalogue species; EnemyArt stays as fallback.
-    val hdSprite = remember(monster, direction, shadeLevel,
-        frameIdx, motion, motionFrame) {
-        if (monster.designSeed != "forge-v1" ||
-            !HdEnemyArt.has(monster.species)) null
-        else HdEnemyArt.bitmap(
-            context, monster.species,
-            motion ?: "idle",
-            if (motion != null) motionFrame else frameIdx,
-            mirror = direction == SpriteDir.RIGHT,
-            rare = monster.rare,
-            shadeLevel = shadeLevel)?.asImageBitmap()
-    }
-    if (hdSprite != null) {
-        Image(
-            bitmap = hdSprite,
-            colorFilter = if (gray)
-                androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                    androidx.compose.ui.graphics.ColorMatrix().apply {
-                        setToSaturation(0f)
-                    }) else null,
-            contentDescription = "${monster.species}・属性" +
-                "${monster.element}・進化${monster.stage}のHD絵",
-            modifier = modifier.aspectRatio(1f),
-            contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.Medium
-        )
-        return
     }
     val sprite = remember(monster, store, revision, direction,
         shadeLevel, frameIdx, motion, motionFrame) {
