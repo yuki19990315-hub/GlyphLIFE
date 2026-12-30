@@ -2,7 +2,7 @@ package dev.glyphlife.monsterquest.pixel
 
 /** Town banner artwork: a generated town scene pixelized to
  *  224x96 with a <= 48 color palette, drawn at the top of the
- *  town screen. Rows use the DungeonTiles alphabet encoding. */
+ *  town screen. Rows use a palette alphabet encoding. */
 object TownArt {
     const val W = 224
     const val H = 96

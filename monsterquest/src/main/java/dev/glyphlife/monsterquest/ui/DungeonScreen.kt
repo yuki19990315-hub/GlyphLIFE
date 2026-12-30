@@ -40,13 +40,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import dev.glyphlife.monsterquest.pixel.DotomataArt
 import dev.glyphlife.monsterquest.pixel.EnemyArt
 import dev.glyphlife.monsterquest.pixel.DungeonLight
-import dev.glyphlife.monsterquest.pixel.DungeonTiles
+import dev.glyphlife.monsterquest.pixel.HdDungeonRenderer
+import dev.glyphlife.monsterquest.pixel.HdTilesLogic
 import dev.glyphlife.monsterquest.pixel.ItemArt
 import dev.glyphlife.monsterquest.pixel.ParticleFx
 import dev.glyphlife.monsterquest.pixel.TransitionMath
@@ -1690,10 +1694,8 @@ private fun DungeonField(
         .animateFloat(0.35f, 1f,
             infiniteRepeatable(tween(700), RepeatMode.Reverse),
             label = "pulse").value
-    // Deeper floors stain the walls toward dark red.
-    val depthT = ((run.depth - 1) / 9f).coerceIn(0f, 1f)
-    // Floors at B10F+ are dark: palette-step lighting around the
-    // player, widened while a torch burns.
+    // Floors at B10F+ are dark: the radial distance darkening
+    // tightens to the light radius, widened while a torch burns.
     val dark = DungeonLight.isDark(run.depth)
     val lightRadius = DungeonLight.radius(run.torchTurns)
     // Phase 5 drop badges, cached per symbol set / loadout so
@@ -1821,53 +1823,86 @@ private fun DungeonField(
             val itemBitmapsL2 = remember(dark) {
                 if (dark) shadedItemBitmaps(2) else emptyMap()
             }
-            val mapPixels = remember(run.grid, depthT, run.depth, run.area) {
-                DungeonTiles.renderMap(run.grid, depthT, run.depth, run.area)
+            // HD tile map: pre-rendered once per floor (continuous
+            // textures + wall silhouette + props), cropped per
+            // frame. Dark floors no longer re-shade the map; the
+            // radial lighting overlay below handles it.
+            val hdContext = LocalContext.current
+            val terrainCodes = remember(run.terrain) {
+                run.terrain.map {
+                    Phase4DungeonRules.code(it.x, it.y)
+                }.toSet()
             }
-            val mapShaded = remember(mapPixels, dark) {
-                if (dark) DungeonLight.shadePixels(mapPixels, 1) to
-                    DungeonLight.shadePixels(mapPixels, 2)
-                else null
+            val mapBitmapRaw = remember(run.grid, run.depth, run.area,
+                terrainCodes) {
+                HdDungeonRenderer.renderMap(hdContext, run.grid,
+                    run.area, run.depth, terrainCodes)
             }
-            val mapBitmap = remember(mapPixels, mapShaded, dark,
-                run.px, run.py, lightRadius) {
-                val cell = DungeonTiles.CELL
-                val px = if (dark && mapShaded != null)
-                    DungeonLight.composite(mapPixels, mapShaded.first,
-                        mapShaded.second, run.grid, cell,
-                        run.px, run.py, lightRadius)
-                    else mapPixels
-                android.graphics.Bitmap.createBitmap(
-                    px,
-                    DungeonRules.MAP_W * cell,
-                    DungeonRules.MAP_H * cell,
-                    android.graphics.Bitmap.Config.ARGB_8888
-                ).asImageBitmap()
+            DisposableEffect(mapBitmapRaw) {
+                onDispose { mapBitmapRaw.recycle() }
+            }
+            val mapBitmap = remember(mapBitmapRaw) {
+                mapBitmapRaw.asImageBitmap()
+            }
+            // Generated overlay art for dynamic cells, decoded
+            // once through the renderer's cache.
+            val vaultBitmap = remember {
+                HdDungeonRenderer.tileBitmap(hdContext,
+                    HdDungeonRenderer.vaultRes).asImageBitmap()
+            }
+            val chestBitmap = remember {
+                HdDungeonRenderer.tileBitmap(hdContext,
+                    HdDungeonRenderer.chestRes).asImageBitmap()
+            }
+            val trapBitmap = remember {
+                HdDungeonRenderer.tileBitmap(hdContext,
+                    HdDungeonRenderer.trapRes).asImageBitmap()
+            }
+            val breakableBitmap = remember {
+                HdDungeonRenderer.tileBitmap(hdContext,
+                    HdDungeonRenderer.breakableRes).asImageBitmap()
+            }
+            val altarBitmap = remember(run.area) {
+                HdDungeonRenderer.tileBitmap(hdContext,
+                    HdDungeonRenderer.areaRes(run.area, "light"))
+                    .asImageBitmap()
             }
             Canvas(Modifier.fillMaxSize()) {
-                val srcX = (camFx * DungeonTiles.CELL).toInt()
-                val srcY = (camFy * DungeonTiles.CELL).toInt()
-                val srcW = minOf((vw + 1) * DungeonTiles.CELL,
-                    DungeonRules.MAP_W * DungeonTiles.CELL - srcX)
-                val srcH = minOf((vh + 1) * DungeonTiles.CELL,
-                    DungeonRules.MAP_H * DungeonTiles.CELL - srcY)
+                val cell = HdDungeonRenderer.CELL
+                val srcX = (camFx * cell).toInt()
+                val srcY = (camFy * cell).toInt()
+                val srcW = minOf((vw + 1) * cell,
+                    DungeonRules.MAP_W * cell - srcX)
+                val srcH = minOf((vh + 1) * cell,
+                    DungeonRules.MAP_H * cell - srcY)
                 drawImage(
                     image = mapBitmap,
                     srcOffset = IntOffset(srcX, srcY),
                     srcSize = IntSize(srcW, srcH),
                     dstOffset = IntOffset(
-                        (-(camFx * DungeonTiles.CELL - srcX) /
-                            DungeonTiles.CELL * tilePx)
+                        (-(camFx * cell - srcX) / cell * tilePx)
                             .roundToInt(),
-                        (-(camFy * DungeonTiles.CELL - srcY) /
-                            DungeonTiles.CELL * tilePx)
+                        (-(camFy * cell - srcY) / cell * tilePx)
                             .roundToInt()),
                     dstSize = IntSize(
-                        (srcW.toFloat() / DungeonTiles.CELL *
-                            tilePx).roundToInt(),
-                        (srcH.toFloat() / DungeonTiles.CELL *
-                            tilePx).roundToInt()),
-                    filterQuality = FilterQuality.None)
+                        (srcW.toFloat() / cell * tilePx).roundToInt(),
+                        (srcH.toFloat() / cell * tilePx).roundToInt()),
+                    filterQuality = FilterQuality.Low)
+                // Generated overlay art on one cell, bottom-anchored.
+                fun drawCellImage(
+                    bmp: androidx.compose.ui.graphics.ImageBitmap,
+                    cx: Int, cy: Int, frac: Float, alpha: Float = 1f
+                ) {
+                    val s = tilePx * frac
+                    drawImage(
+                        image = bmp,
+                        dstOffset = IntOffset(
+                            (sx(cx) + (tilePx - s) / 2).roundToInt(),
+                            (sy(cy) + tilePx - s).roundToInt()),
+                        dstSize = IntSize(s.roundToInt(), s.roundToInt()),
+                        alpha = alpha,
+                        filterQuality = FilterQuality.Low)
+                }
                 for (gy in camY - 1..camY + vh) {
                     if (gy !in run.grid.indices) continue
                     val row = run.grid[gy]
@@ -1920,28 +1955,18 @@ private fun DungeonField(
                         baseCol.toArgb(), DungeonLight.level(
                             f.x - run.px, f.y - run.py, lightRadius)))
                         else baseCol
-                    drawRect(col, topLeft = Offset(x0 + 3f, y0 + 3f),
-                        size = androidx.compose.ui.geometry.Size(
-                            tilePx - 6f, tilePx - 6f))
+                    drawRoundRect(col,
+                        topLeft = Offset(x0 + 3f, y0 + 3f),
+                        size = Size(tilePx - 6f, tilePx - 6f),
+                        cornerRadius = CornerRadius(tilePx * 0.18f))
                 }
+                // Altar: the area's generated light prop marks it.
                 for (t in run.traps) {
                     if (t.kind != "ALTAR") continue
                     if (t.x !in camX - 1..camX + vw ||
                         t.y !in camY - 1..camY + vh) continue
                     if (!cellVisible(t.x, t.y)) continue
-                    val cx0 = sx(t.x) + tilePx / 2
-                    val cy0 = sy(t.y) + tilePx / 2
-                    val r = tilePx * 0.3f
-                    val path = androidx.compose.ui.graphics.Path()
-                    path.moveTo(cx0, cy0 - r)
-                    path.lineTo(cx0 + r, cy0)
-                    path.lineTo(cx0, cy0 + r)
-                    path.lineTo(cx0 - r, cy0)
-                    path.close()
-                    drawPath(path, if (dark) Color(DungeonLight.shade(
-                        0xFFFFC107.toInt(), DungeonLight.level(
-                            t.x - run.px, t.y - run.py, lightRadius)))
-                        else Color(0xFFFFC107))
+                    drawCellImage(altarBitmap, t.x, t.y, 0.9f)
                 }
                 for (item in run.items) {
                     if (item.x !in camX - 1..camX + vw ||
@@ -1990,57 +2015,25 @@ private fun DungeonField(
                             style = Stroke(width = 3f))
                     }
                 }
-                // Phase 4b terrain: lava / water tiles.
-                for (t in run.terrain) {
-                    if (t.x !in camX - 1..camX + vw ||
-                        t.y !in camY - 1..camY + vh) continue
-                    if (!cellVisible(t.x, t.y) &&
-                        Phase4DungeonRules.code(t.x, t.y)
-                            !in run.explored) continue
-                    val x0 = sx(t.x); val y0 = sy(t.y)
-                    drawRect(
-                        if (t.kind == "LAVA") Color(0xCCFF5722)
-                        else Color(0xAA1565C0),
-                        topLeft = Offset(x0 + 2f, y0 + 2f),
-                        size = Size(tilePx - 4f, tilePx - 4f))
-                    drawCircle(
-                        if (t.kind == "LAVA") Color(0xFFFFC107)
-                        else Color(0xFF90CAF9),
-                        radius = tilePx * 0.12f,
-                        center = Offset(x0 + tilePx * 0.35f,
-                            y0 + tilePx * 0.4f))
-                    drawCircle(
-                        if (t.kind == "LAVA") Color(0xFFFF9800)
-                        else Color(0xFF64B5F6),
-                        radius = tilePx * 0.09f,
-                        center = Offset(x0 + tilePx * 0.65f,
-                            y0 + tilePx * 0.62f))
-                }
-                // Phase 4b locked vault.
+                // Terrain (lava / water) is baked into the HD map
+                // bitmap as continuous texture; nothing to draw here.
+                // Phase 4b locked vault: generated vault door art,
+                // opened vault shows the chest, dimmed.
                 run.vault?.let { v ->
                     if (v.x in camX - 1..camX + vw &&
                         v.y in camY - 1..camY + vh &&
                         (cellVisible(v.x, v.y) ||
                             Phase4DungeonRules.code(v.x, v.y)
                                 in run.explored)) {
-                        val x0 = sx(v.x); val y0 = sy(v.y)
-                        drawRect(
-                            if (v.opened) Color(0xFF424242)
-                            else Color(0xFF6A1B9A),
-                            topLeft = Offset(x0 + 3f, y0 + 3f),
-                            size = Size(tilePx - 6f, tilePx - 6f))
-                        drawRect(Color(0xFFFFC107),
-                            topLeft = Offset(x0 + 3f, y0 + 3f),
-                            size = Size(tilePx - 6f, tilePx - 6f),
-                            style = Stroke(width = 3f))
-                        if (!v.opened) drawCircle(
-                            Color(0xFFFFC107),
-                            radius = tilePx * 0.14f,
-                            center = Offset(x0 + tilePx / 2,
-                                y0 + tilePx / 2))
+                        if (v.opened) {
+                            drawCellImage(chestBitmap, v.x, v.y, 1.15f,
+                                alpha = 0.55f)
+                        } else {
+                            drawCellImage(vaultBitmap, v.x, v.y, 1.35f)
+                        }
                     }
                 }
-                // Phase 4b breakable (cracked) walls.
+                // Phase 4b breakable (cracked) walls: generated art.
                 for (c in run.breakables) {
                     val bx = Phase4DungeonRules.codeX(c)
                     val by = Phase4DungeonRules.codeY(c)
@@ -2048,37 +2041,16 @@ private fun DungeonField(
                         by !in camY - 1..camY + vh) continue
                     if (!cellVisible(bx, by) && c !in run.explored)
                         continue
-                    val x0 = sx(bx); val y0 = sy(by)
-                    drawLine(Color(0xFFFFAB91),
-                        Offset(x0 + tilePx * 0.3f, y0 + tilePx * 0.15f),
-                        Offset(x0 + tilePx * 0.5f, y0 + tilePx * 0.45f),
-                        strokeWidth = 3f)
-                    drawLine(Color(0xFFFFAB91),
-                        Offset(x0 + tilePx * 0.5f, y0 + tilePx * 0.45f),
-                        Offset(x0 + tilePx * 0.35f, y0 + tilePx * 0.8f),
-                        strokeWidth = 3f)
-                    drawLine(Color(0xFFFFAB91),
-                        Offset(x0 + tilePx * 0.5f, y0 + tilePx * 0.45f),
-                        Offset(x0 + tilePx * 0.72f, y0 + tilePx * 0.65f),
-                        strokeWidth = 3f)
+                    drawCellImage(breakableBitmap, bx, by, 1.25f)
                 }
-                // Discovered traps.
+                // Discovered traps: generated spike-trap art.
                 for (c in run.discoveredTraps) {
                     val tx2 = Phase4DungeonRules.codeX(c)
                     val ty2 = Phase4DungeonRules.codeY(c)
                     if (tx2 !in camX - 1..camX + vw ||
                         ty2 !in camY - 1..camY + vh) continue
                     if (!cellVisible(tx2, ty2)) continue
-                    val x0 = sx(tx2); val y0 = sy(ty2)
-                    val path = Path()
-                    path.moveTo(x0 + tilePx / 2, y0 + tilePx * 0.25f)
-                    path.lineTo(x0 + tilePx * 0.75f,
-                        y0 + tilePx * 0.7f)
-                    path.lineTo(x0 + tilePx * 0.25f,
-                        y0 + tilePx * 0.7f)
-                    path.close()
-                    drawPath(path, Color(0xFFFF5252),
-                        style = Stroke(width = 3f))
+                    drawCellImage(trapBitmap, tx2, ty2, 1.15f)
                 }
                 // Phase 4b visibility: unexplored is black,
                 // explored-but-not-visible is dimmed memory.
@@ -2284,6 +2256,42 @@ private fun DungeonField(
                 direction = dirOf(run.faceX, run.faceY),
                 motion = pMotion?.motion,
                 motionFrame = pMotion?.let { motionFrame(it) } ?: 0)
+            // Distance darkening (approved v3.2 mock): radial
+            // multiply around the player (black overlay alpha =
+            // 1 - factor is exactly multiply), ~1.18x near (warm
+            // lift) to 0.30x at the edges. Dark floors tighten the
+            // bright zone to the light radius (torch / sight bonus
+            // widen it). Drawn over map + actors, under HP bars,
+            // markers overlay and the minimap.
+            val lightStops = remember(dark, lightRadius,
+                run.sightBonus) {
+                HdTilesLogic.lightStops(dark,
+                    lightRadius + run.sightBonus)
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                val center = Offset(sfx(playerFx), sfy(playerFy))
+                val radiusPx = HdTilesLogic.lightGradientRadius(
+                    dark, lightRadius + run.sightBonus) * tilePx
+                val multiplyStops = lightStops.map { (f, factor) ->
+                    val a = 1f - factor.coerceIn(0f, 1f)
+                    f to Color(0f, 0f, 0f, a)
+                }.toTypedArray()
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colorStops = multiplyStops,
+                        center = center, radius = radiusPx))
+                val liftStops = lightStops.map { (f, factor) ->
+                    val a = ((factor - 1f).coerceAtLeast(0f) * 0.9f)
+                        .coerceIn(0f, 0.2f)
+                    f to Color(1f, 0.94f, 0.84f, a)
+                }.toTypedArray()
+                if (liftStops.any { it.second.alpha > 0f }) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colorStops = liftStops,
+                            center = center, radius = radiusPx))
+                }
+            }
             // Overlay: enemy HP bars, player ring + facing, frame corners.
             Canvas(Modifier.fillMaxSize()) {
                 for (e in run.enemies) {
